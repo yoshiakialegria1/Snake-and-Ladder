@@ -1,0 +1,89 @@
+
+/* General Design */
+body {
+    font-family: Arial, sans-serif;
+    background-color: #f0f4f8;
+    text-align: center;
+    margin: 0;
+    padding: 20px;
+}
+
+/* Main Container */
+.game-container {
+    max-width: 700px;
+    margin: auto;
+    background: white;
+    padding: 20px;
+    border-radius: 15px;
+}
+
+/* Title */
+h1 {
+    color: #333;
+}
+
+/* Player Information */
+.player-info {
+    display: flex;
+    justify-content: space-around;
+    margin-bottom: 20px;
+}
+
+/* Game Board */
+.board {
+    display: grid;
+    grid-template-columns: repeat(10, 1fr);
+    gap: 3px;
+    margin: auto;
+}
+
+/* Board Cells */
+.cell {
+    background-color: #d9eaf7;
+    border: 1px solid #aaa;
+    aspect-ratio: 1 / 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 13px;
+    font-weight: bold;
+    position: relative;
+}
+
+/* Players */
+.player1 {
+    background-color: #ff7070;
+    color: white;
+    border-radius: 50%;
+}
+
+.player2 {
+    background-color: #4d9fff;
+    color: white;
+    border-radius: 50%;
+}
+
+/* Dice Section */
+.dice-section {
+    margin: 20px;
+}
+
+button {
+    padding: 12px 25px;
+    background-color: #28a745;
+    color: white;
+    border: none;
+    border-radius: 8px;
+    cursor: pointer;
+    font-size: 16px;
+    margin: 5px;
+}
+
+button:hover {
+    background-color: #218838;
+}
+
+#game-message {
+    font-weight: bold;
+    font-size: 18px;
+}

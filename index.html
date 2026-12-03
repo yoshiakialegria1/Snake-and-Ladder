@@ -1,0 +1,47 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Snake and Ladder Game</title>
+
+    <!-- Connect CSS -->
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+    <div class="game-container">
+
+        <h1>Snake and Ladder</h1>
+
+        <!-- Player Information -->
+        <div class="player-info">
+            <h3>Player 1: <span id="player1-position">1</span></h3>
+            <h3>Player 2: <span id="player2-position">1</span></h3>
+        </div>
+
+        <!-- Game Board -->
+        <div id="game-board" class="board">
+            <!-- JavaScript will generate 100 cells -->
+        </div>
+
+        <!-- Dice Section -->
+        <div class="dice-section">
+            <h2 id="dice-result">Dice: 0</h2>
+            <button id="roll-button">Roll Dice</button>
+        </div>
+
+        <!-- Game Message -->
+        <p id="game-message">Player 1's turn!</p>
+
+        <!-- Restart Button -->
+        <button id="restart-button">Restart Game</button>
+
+    </div>
+
+    <!-- Connect JavaScript -->
+    <script src="script.js"></script>
+
+</body>
+</html>
