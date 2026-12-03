@@ -451,29 +451,44 @@ function isMyTurn() {
     return p.type === "human";
 }
 
+// Pop-up in the middle of the screen: whose turn it is, or who won
+let popTimer = null;
 function updateBanner(winnerIndex) {
-    const banner = $("turn-banner");
+    const pop = $("turn-banner");
     const i = winnerIndex ?? game.current;
     const p = game.players[i];
     if (!p) return;
     const ch = getCharacter(p.character);
-    let text;
-    if (winnerIndex != null) {
-        text = `🏆 ${esc(p.name)} wins!`;
+    const won = winnerIndex != null;
+    let small, big;
+    if (won) {
+        small = "🏆 Winner!";
+        big = p.name === "You" ? "You win!" : `${esc(p.name)} wins!`;
     } else if (game.mode === "online") {
-        text = isMyTurn() ? `${esc(p.name)}, it's YOUR turn!` : `Waiting for ${esc(p.name)}…`;
+        small = isMyTurn() ? "It's YOUR turn!" : "Waiting for";
+        big = esc(p.name);
     } else if (p.type === "bot") {
-        text = `${esc(p.name)} is rolling…`;
+        small = "Bot's turn";
+        big = esc(p.name);
     } else {
-        text = `${esc(p.name)}, your turn!`;
+        small = p.name === "You" ? "It's" : "Your turn!";
+        big = p.name === "You" ? "Your turn!" : esc(p.name);
     }
-    banner.style.setProperty("--c", ch.color);
-    banner.classList.toggle("mine", winnerIndex == null && isMyTurn());
-    banner.classList.toggle("win", winnerIndex != null);
-    banner.innerHTML = `<span class="tb-face">${ch.emoji}</span><span class="tb-text">${text}</span>`;
-    banner.classList.remove("bump");
-    void banner.offsetWidth;
-    banner.classList.add("bump");
+    pop.style.setProperty("--c", ch.color);
+    pop.classList.toggle("mine", !won && isMyTurn());
+    pop.classList.toggle("win", won);
+    pop.innerHTML = `<span class="tb-face">${ch.emoji}</span>
+        <span class="tb-text"><small>${small}</small><b>${big}</b></span>`;
+    clearTimeout(popTimer);
+    pop.classList.remove("show");
+    void pop.offsetWidth;
+    pop.classList.add("show");
+    // the winner stays up until the next game; turn pop-ups fade by themselves
+    if (!won) popTimer = setTimeout(() => pop.classList.remove("show"), p.type === "bot" ? 1000 : 1500);
+}
+function hideBanner() {
+    clearTimeout(popTimer);
+    $("turn-banner").classList.remove("show");
 }
 
 function updateControls() {
@@ -710,12 +725,16 @@ function onRollClick() {
     if (game.mode === "online" && net.role === "guest") {
         game.waitingForHost = true;
         updateControls();
-        guestSend({ t: "roll" });
-        // If the request got lost, let them try again
-        const mySession = session;
-        setTimeout(() => {
-            if (mySession === session && game.waitingForHost) { game.waitingForHost = false; updateControls(); }
-        }, 5000);
+        // Ask the host to roll. The request carries the last move we saw, so a
+        // repeat can never trigger a second roll. Keep asking until the result
+        // arrives, in case the host was briefly unreachable.
+        const mySession = session, mine = net;
+        const ask = () => {
+            if (mySession !== session || net !== mine || !game.waitingForHost) return;
+            guestSend({ t: "roll", n: mine.seq });
+            setTimeout(ask, 2500);
+        };
+        ask();
         return;
     }
     doRoll();
@@ -806,6 +825,7 @@ function backToMenu() {
     game.busy = false;
     $("game").hidden = true;
     $("confetti").innerHTML = "";
+    hideBanner();
     showMenu("mode");
 }
 
@@ -1032,8 +1052,10 @@ function closePicker() {
 // =====================================================================
 
 const CODE_LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-const SILENT_MS = 20000;    // how long a player can be unreachable on their turn
-const HOST_GONE_MS = 30000; // how long guests wait for a host who has gone quiet
+const SILENT_MS = 30000;    // how long a player can be unreachable on their turn
+const HOST_GONE_MS = 120000; // how long guests wait for a host who has gone quiet
+const HOST_AWAY_MS = 12000;  // after this, tell guests the host seems to be away
+const KNOCK_TRIES = 45;      // joining: ask the host every 2 s for up to 90 s
 
 const profile = (() => {
     const p = store.get("profile", {});
@@ -1116,46 +1138,111 @@ function makeCode(relay) {
 
 // Connect to a relay. Resolves with { subscribe, publish, close }.
 // `will` is a message the relay sends for us if our connection drops.
+// Phones suspend web pages in the background (for example while the host is in
+// a chat app sharing the room code), so the link reconnects by itself and
+// reconnects straight away when the page comes back to the front.
 function openRelay(relay, { will, onMessage, onBack }) {
     return new Promise((resolve, reject) => {
-        const client = new Paho.Client(relay.url, "snl-" + randomId());
         const topics = new Set();
-        let closed = false;
+        let client = null, closed = false, first = true, connecting = false;
+        let retry = null, attempt = 0, hiddenAt = 0;
+
         const api = {
-            subscribe(topic) { topics.add(topic); if (client.isConnected()) client.subscribe(topic); },
+            subscribe(topic) { topics.add(topic); if (client?.isConnected()) client.subscribe(topic); },
             publish(topic, data) {
-                if (closed || !client.isConnected()) return false;
+                if (closed || !client?.isConnected()) return false;
                 try { client.send(topic, JSON.stringify(data), 0, false); return true; } catch { return false; }
             },
-            close() { closed = true; try { client.disconnect(); } catch { /* not connected */ } }
+            close() {
+                closed = true;
+                clearTimeout(retry);
+                document.removeEventListener("visibilitychange", onVisibility);
+                window.removeEventListener("online", wake);
+                window.removeEventListener("pageshow", wake);
+                drop();
+            }
         };
-        client.onMessageArrived = m => {
+
+        const drop = () => {
+            const old = client;
+            client = null;
+            if (!old) return;
+            old.onConnectionLost = () => {};
+            old.onMessageArrived = () => {};
+            try { old.disconnect(); } catch { /* not connected */ }
+        };
+
+        const schedule = () => {
             if (closed) return;
-            let data;
-            try { data = JSON.parse(m.payloadString); } catch { return; }
-            if (data && typeof data === "object") onMessage(data);
+            clearTimeout(retry);
+            retry = setTimeout(connect, Math.min(5000, 500 + attempt++ * 1000));
         };
-        // After an automatic reconnect: listen again, then let the game catch up
-        client.onConnected = reconnected => {
-            if (!reconnected || closed) return;
-            topics.forEach(t => client.subscribe(t));
-            onBack?.();
-        };
-        const options = {
-            timeout: 8,
-            keepAliveInterval: 15,
-            cleanSession: true,
-            reconnect: true,
-            onSuccess: () => resolve(api),
-            onFailure: () => { closed = true; reject(new Error("relay unreachable")); }
-        };
-        if (relay.user) { options.userName = relay.user; options.password = relay.pass; }
-        if (will) {
-            const w = new Paho.Message(JSON.stringify(will.data));
-            w.destinationName = will.topic;
-            options.willMessage = w;
+
+        function connect() {
+            if (closed || connecting || client?.isConnected()) return;
+            drop();
+            connecting = true;
+            const c = new Paho.Client(relay.url, "snl-" + randomId());
+            client = c;
+            c.onMessageArrived = m => {
+                if (closed || client !== c) return;
+                let data;
+                try { data = JSON.parse(m.payloadString); } catch { return; }
+                if (data && typeof data === "object") onMessage(data);
+            };
+            c.onConnectionLost = () => { if (client === c) schedule(); };
+            const options = {
+                timeout: 8,
+                keepAliveInterval: 30,
+                cleanSession: true,
+                onSuccess: () => {
+                    if (client !== c) return;
+                    connecting = false;
+                    attempt = 0;
+                    if (closed) return drop();
+                    topics.forEach(t => c.subscribe(t));
+                    if (first) { first = false; resolve(api); }
+                    else onBack?.();
+                },
+                onFailure: () => {
+                    if (client !== c) return;
+                    connecting = false;
+                    if (first) { api.close(); reject(new Error("relay unreachable")); }
+                    else schedule();
+                }
+            };
+            if (relay.user) { options.userName = relay.user; options.password = relay.pass; }
+            if (will) {
+                const w = new Paho.Message(JSON.stringify(will.data));
+                w.destinationName = will.topic;
+                options.willMessage = w;
+            }
+            try { c.connect(options); }
+            catch { connecting = false; if (first) { api.close(); reject(new Error("relay unreachable")); } else schedule(); }
         }
-        try { client.connect(options); } catch (e) { reject(e); }
+
+        // Back in front / back online: reconnect now instead of waiting for a timer.
+        // After a long time in the background the old link may be dead without
+        // the browser knowing, so replace it.
+        function wake() {
+            if (closed || first || document.visibilityState !== "visible") return;
+            const away = hiddenAt ? Date.now() - hiddenAt : 0;
+            hiddenAt = 0;
+            if (client?.isConnected() && away < 5000) return;
+            clearTimeout(retry);
+            connecting = false;
+            drop();
+            connect();
+        }
+        function onVisibility() {
+            if (document.visibilityState === "hidden") hiddenAt = Date.now();
+            else wake();
+        }
+        document.addEventListener("visibilitychange", onVisibility);
+        window.addEventListener("online", wake);
+        window.addEventListener("pageshow", wake);
+
+        connect();
     });
 }
 
@@ -1290,7 +1377,7 @@ function hostHandle(msg) {
         case "roll": {
             if (!net.started) break;
             const idx = game.players.findIndex(p => p.id === id);
-            if (idx === game.current && !game.busy && !game.over) doRoll();
+            if (idx === game.current && !game.busy && !game.over && msg.n === net.seq) doRoll();
             break;
         }
     }
@@ -1350,7 +1437,7 @@ async function joinRoom() {
         if (net !== mine) return;
         const wasPlaying = mine.started;
         leaveOnline();
-        if (wasPlaying) { session++; clearTimeout(botTimer); $("game").hidden = true; $("confetti").innerHTML = ""; }
+        if (wasPlaying) { session++; clearTimeout(botTimer); $("game").hidden = true; $("confetti").innerHTML = ""; hideBanner(); }
         showMenu("online");
         setStatus("online-status", text, true);
     };
@@ -1373,7 +1460,12 @@ async function joinRoom() {
     let tries = 0;
     const knock = () => {
         if (net !== mine || mine.mySlot !== -1) return;
-        if (tries++ >= 6) return fail("Room not found. Check the code and try again.");
+        if (tries++ >= KNOCK_TRIES) {
+            return fail("Couldn't find that room. Check the code, and make sure the host has the game open.");
+        }
+        if (tries === 4) {
+            setStatus("online-status", `Still looking for room ${code}… Ask the host to keep the game open on their screen.`);
+        }
         guestSend({ t: "join", profile: myProfile() });
         mine.knock = setTimeout(knock, 2000);
     };
@@ -1382,8 +1474,14 @@ async function joinRoom() {
     // Watchdog: give up if the host has been unreachable for a while
     mine.heartbeat = setInterval(() => {
         if (net !== mine) return clearInterval(mine.heartbeat);
-        if (mine.mySlot !== -1 && Date.now() - mine.lastHost > HOST_GONE_MS) {
+        if (mine.mySlot === -1) return;
+        const quiet = Date.now() - mine.lastHost;
+        if (quiet > HOST_GONE_MS) {
             fail(mine.started ? "Lost connection to the host, so the game ended." : "Lost connection to the room.");
+        } else if (quiet > HOST_AWAY_MS && !mine.hostAway) {
+            mine.hostAway = true;
+            const text = "The host seems to be away. Waiting for them to come back…";
+            if (mine.started) setMessage(text); else setStatus("lobby-status", text);
         }
     }, 5000);
 }
@@ -1431,6 +1529,10 @@ function applyState(msg) {
 
 function guestHandle(msg) {
     net.lastHost = Date.now();
+    if (net.hostAway && msg.t !== "hostlost") {
+        net.hostAway = false;
+        if (net.started) setMessage("The host is back!"); else renderLobby();
+    }
     const queue = fn => { net.queue = net.queue.then(fn).catch(() => {}); };
     switch (msg.t) {
         case "ping":
