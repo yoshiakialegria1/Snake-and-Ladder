@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Snake and Ladder Game</title>
+
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;600;700&display=swap" rel="stylesheet">
+
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+    <!-- Decorative background clouds -->
+    <div class="cloud cloud-1"></div>
+    <div class="cloud cloud-2"></div>
+    <div class="cloud cloud-3"></div>
+
+    <div class="game-container">
+
+        <h1 class="title">
+            <span class="t-snake">Snakes</span>
+            <span class="t-amp">&amp;</span>
+            <span class="t-ladder">Ladders</span>
+        </h1>
+
+        <div class="layout">
+
+            <!-- Game Board -->
+            <div class="board-frame">
+                <div class="board-wrap">
+                    <div id="game-board" class="board"></div>
+                    <svg id="board-art" class="board-art" viewBox="0 0 100 100" aria-hidden="true"></svg>
+                    <div id="tokens" class="tokens"></div>
+                </div>
+            </div>
+
+            <!-- Side Panel -->
+            <aside class="panel">
+
+                <div class="player-info">
+                    <div class="player-card p1 active" id="card-0">
+                        <div class="avatar">🦊</div>
+                        <div>
+                            <div class="pname">Player 1</div>
+                            <div class="ppos">Square <span id="player1-position">1</span></div>
+                        </div>
+                    </div>
+                    <div class="player-card p2" id="card-1">
+                        <div class="avatar">🐸</div>
+                        <div>
+                            <div class="pname">Player 2</div>
+                            <div class="ppos">Square <span id="player2-position">1</span></div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="dice-section">
+                    <div id="dice" class="dice" data-value="1" aria-label="Dice">
+                        <span class="pip"></span><span class="pip"></span><span class="pip"></span>
+                        <span class="pip"></span><span class="pip"></span><span class="pip"></span>
+                        <span class="pip"></span><span class="pip"></span><span class="pip"></span>
+                    </div>
+                    <h2 id="dice-result">Dice: 0</h2>
+                    <button id="roll-button" class="btn btn-roll">🎲 Roll Dice</button>
+                </div>
+
+                <p id="game-message" class="speech">Player 1's turn!</p>
+
+                <button id="restart-button" class="btn btn-restart">↻ Restart Game</button>
+            </aside>
+
+        </div>
+    </div>
+
+    <div id="confetti" class="confetti"></div>
+
+    <script src="script.js"></script>
+</body>
+</html>
