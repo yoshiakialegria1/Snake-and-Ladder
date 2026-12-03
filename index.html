@@ -26,17 +26,136 @@
     <div class="cloud cloud-2"></div>
     <div class="cloud cloud-3"></div>
 
-    <div class="game-container">
+    <!-- ============ Loading screen ============ -->
+    <div id="splash" class="splash">
+        <h1 class="title">
+            <span class="t-snake">Snakes</span>
+            <span class="t-amp">&amp;</span>
+            <span class="t-ladder">Ladders</span>
+        </h1>
+        <div class="dice splash-dice" data-value="5">
+            <span class="pip"></span><span class="pip"></span><span class="pip"></span>
+            <span class="pip"></span><span class="pip"></span><span class="pip"></span>
+            <span class="pip"></span><span class="pip"></span><span class="pip"></span>
+        </div>
+        <div class="loadbar"><div class="loadbar-fill"></div></div>
+        <p class="loading-text">Loading…</p>
+    </div>
 
+    <!-- ============ Menu / setup ============ -->
+    <div id="menu" class="menu" hidden>
         <h1 class="title">
             <span class="t-snake">Snakes</span>
             <span class="t-amp">&amp;</span>
             <span class="t-ladder">Ladders</span>
         </h1>
 
+        <!-- Step 1: choose a mode -->
+        <section class="card step" id="step-mode">
+            <h2>How do you want to play?</h2>
+            <div class="mode-list">
+                <button type="button" class="mode-btn" data-mode="local">
+                    <span class="mode-icon">🛋️</span>
+                    <span><b>Pass &amp; Play</b><small>2–4 players on this device</small></span>
+                </button>
+                <button type="button" class="mode-btn" data-mode="solo">
+                    <span class="mode-icon">🤖</span>
+                    <span><b>Solo vs Bots</b><small>Play against computer players</small></span>
+                </button>
+                <button type="button" class="mode-btn" data-mode="online">
+                    <span class="mode-icon">🌐</span>
+                    <span><b>Online</b><small>Play with friends using a room code</small></span>
+                </button>
+            </div>
+        </section>
+
+        <!-- Step 2: local / solo setup -->
+        <section class="card step" id="step-setup" hidden>
+            <div class="step-head">
+                <button type="button" class="back-btn" data-back="mode" aria-label="Back">←</button>
+                <h2 id="setup-title">Pass &amp; Play</h2>
+            </div>
+
+            <div class="field-row">
+                <span class="field-label">Players</span>
+                <div class="seg" id="count-picker" role="radiogroup" aria-label="Number of players">
+                    <button type="button" data-n="2">2</button>
+                    <button type="button" data-n="3">3</button>
+                    <button type="button" data-n="4">4</button>
+                </div>
+            </div>
+
+            <div class="field-row" id="difficulty-row" hidden>
+                <span class="field-label">Bots</span>
+                <div class="seg seg-wide" id="difficulty-picker" role="radiogroup" aria-label="Bot difficulty">
+                    <button type="button" data-d="easy">Easy</button>
+                    <button type="button" data-d="normal">Normal</button>
+                    <button type="button" data-d="hard">Hard</button>
+                </div>
+            </div>
+            <p class="hint" id="difficulty-hint" hidden></p>
+
+            <div class="slot-list" id="slot-list"></div>
+            <p class="hint">Tap the <b>character</b> to change who you are, and the <b>piece</b> to change what moves on the board.</p>
+
+            <button type="button" class="btn btn-roll" id="start-button">▶ Start Game</button>
+        </section>
+
+        <!-- Step 2b: online -->
+        <section class="card step" id="step-online" hidden>
+            <div class="step-head">
+                <button type="button" class="back-btn" data-back="mode" aria-label="Back">←</button>
+                <h2>Online</h2>
+            </div>
+
+            <div class="slot-list" id="online-profile"></div>
+
+            <button type="button" class="btn btn-roll" id="create-room">Create a room</button>
+
+            <div class="or">or join a friend</div>
+
+            <div class="join-row">
+                <input type="text" id="join-code" class="text-input code-input" maxlength="5"
+                       placeholder="CODE" autocomplete="off" autocapitalize="characters" spellcheck="false"
+                       aria-label="Room code">
+                <button type="button" class="btn btn-restart" id="join-room">Join</button>
+            </div>
+            <p class="status" id="online-status" role="status"></p>
+        </section>
+
+        <!-- Step 3: online lobby -->
+        <section class="card step" id="step-lobby" hidden>
+            <div class="step-head">
+                <button type="button" class="back-btn" id="leave-lobby" aria-label="Leave room">←</button>
+                <h2>Room</h2>
+            </div>
+            <div class="room-code">
+                <span id="room-code">-----</span>
+                <button type="button" class="mini-btn" id="copy-link">Copy invite link</button>
+            </div>
+            <p class="hint">Friends open the game, choose <b>Online</b> and type this code, or just open your invite link.</p>
+
+            <div class="slot-list" id="lobby-list"></div>
+
+            <button type="button" class="btn btn-roll" id="lobby-start">▶ Start Game</button>
+            <p class="status" id="lobby-status" role="status"></p>
+        </section>
+    </div>
+
+    <!-- ============ Game ============ -->
+    <div class="game-container" id="game" hidden>
+
+        <h1 class="title title-small">
+            <span class="t-snake">Snakes</span>
+            <span class="t-amp">&amp;</span>
+            <span class="t-ladder">Ladders</span>
+        </h1>
+
+        <!-- Whose turn -->
+        <div id="turn-banner" class="turn-banner" role="status" aria-live="polite"></div>
+
         <div class="layout">
 
-            <!-- Game Board -->
             <div class="board-frame">
                 <div class="board-wrap">
                     <div id="game-board" class="board"></div>
@@ -45,20 +164,9 @@
                 </div>
             </div>
 
-            <!-- Side Panel -->
             <aside class="panel">
+                <div class="mode-badge" id="mode-badge"></div>
 
-                <!-- Number of players -->
-                <div class="setup">
-                    <span class="setup-label">Players</span>
-                    <div class="seg" id="count-picker" role="radiogroup" aria-label="Number of players">
-                        <button type="button" data-n="2">2</button>
-                        <button type="button" data-n="3">3</button>
-                        <button type="button" data-n="4">4</button>
-                    </div>
-                </div>
-
-                <!-- Player cards (built by script.js) -->
                 <div class="player-info" id="player-info"></div>
 
                 <div class="dice-section">
@@ -71,18 +179,21 @@
                     <button id="roll-button" class="btn btn-roll">🎲 Roll Dice</button>
                 </div>
 
-                <p id="game-message" class="speech">Player 1's turn!</p>
+                <p id="game-message" class="speech">Let's play!</p>
 
-                <button id="restart-button" class="btn btn-restart">↻ Restart Game</button>
+                <div class="panel-buttons">
+                    <button id="restart-button" class="btn btn-restart">↻ Restart</button>
+                    <button id="menu-button" class="btn btn-menu">☰ Menu</button>
+                </div>
             </aside>
 
         </div>
     </div>
 
-    <!-- Piece picker -->
+    <!-- Character / piece picker -->
     <div id="picker" class="picker" hidden>
         <div class="picker-box" role="dialog" aria-modal="true" aria-labelledby="picker-title">
-            <h3 id="picker-title">Pick your piece</h3>
+            <h3 id="picker-title">Pick</h3>
             <div id="picker-grid" class="picker-grid"></div>
             <button type="button" id="picker-close" class="btn btn-restart">Done</button>
         </div>
