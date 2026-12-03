@@ -35,11 +35,18 @@ body {
     min-height: 100vh;
     padding: max(20px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
              max(40px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+    background: var(--sky-bottom);
+    overflow-x: hidden;
+}
+
+body::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: -1;
     background:
         radial-gradient(ellipse 120% 40% at 50% 105%, var(--grass) 60%, transparent 61%),
         linear-gradient(var(--sky-top), var(--sky-bottom));
-    background-attachment: fixed;
-    overflow-x: hidden;
 }
 
 /* ---------- Clouds ---------- */
@@ -50,6 +57,7 @@ body {
     opacity: .85;
     z-index: 0;
     animation: drift 60s linear infinite;
+    will-change: transform;
 }
 .cloud::before, .cloud::after {
     content: "";
@@ -161,6 +169,7 @@ body {
     padding: 0 3px;
 }
 
+.board, .board-art { contain: strict; }
 .board-art {
     position: absolute;
     inset: 0;
@@ -175,17 +184,25 @@ body {
 
 .token {
     position: absolute;
+    left: 0; top: 0;
     width: 7%;
     aspect-ratio: 1 / 1;
-    transform: translate(-50%, -50%);
-    transition: left .22s ease, top .22s ease;
+    transition: transform .22s ease;
+    will-change: transform;
     z-index: 5;
-    filter: drop-shadow(0 3px 0 rgba(0,0,0,.35));
 }
-.token.slide { transition: left .7s ease-in-out, top .7s ease-in-out; }
-.token.hop { animation: hop .22s ease; }
-@keyframes hop {
-    50% { transform: translate(-50%, -95%); }
+.token.slide { transition: transform .7s ease-in-out; }
+.token.hop .piece { animation: hop .22s ease; }
+@keyframes hop { 50% { transform: translateY(-45%); } }
+/* soft shadow under each piece (cheaper than a filter) */
+.token::after {
+    content: "";
+    position: absolute;
+    left: 8%; right: 8%; bottom: -10%;
+    height: 26%;
+    border-radius: 50%;
+    background: rgba(0, 0, 0, .28);
+    z-index: -1;
 }
 
 /* ---------- Side panel ---------- */
@@ -322,9 +339,17 @@ div.avatar { cursor: default; box-shadow: none; }
     border: 1.5px solid #fff;
 }
 .token { font-size: clamp(13px, 3.3vw, 25px); }
-.token.current .piece { animation: bob .9s ease-in-out infinite; }
-.token.current { filter: drop-shadow(0 0 3px #fff) drop-shadow(0 0 3px #fff) drop-shadow(0 3px 0 rgba(0,0,0,.35)); }
-.token.gone { opacity: .25; filter: grayscale(1); }
+.token.current:not(.hop) .piece { animation: bob .9s ease-in-out infinite; }
+/* white glow ring under the piece whose turn it is */
+.token.current::before {
+    content: "";
+    position: absolute;
+    inset: -14%;
+    border-radius: 50%;
+    background: radial-gradient(closest-side, rgba(255,255,255,.95) 55%, rgba(255,255,255,0) 100%);
+    z-index: -1;
+}
+.token.gone { opacity: .25; }
 @keyframes bob { 50% { transform: translateY(-12%); } }
 
 /* ---------- Piece picker ---------- */
