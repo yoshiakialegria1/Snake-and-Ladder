@@ -1,8 +1,56 @@
-// Game Variables
-let players = [
-    { name: "Player 1", position: 1, color: "#ff5d5d" },
-    { name: "Player 2", position: 1, color: "#3fb950" }
+// Pieces players can choose from
+const PIECES = [
+    { id: "fox",     emoji: "🦊", name: "Fox",     color: "#ff7a3d" },
+    { id: "frog",    emoji: "🐸", name: "Frog",    color: "#3fb950" },
+    { id: "panda",   emoji: "🐼", name: "Panda",   color: "#9aa3b5" },
+    { id: "tiger",   emoji: "🐯", name: "Tiger",   color: "#ffb020" },
+    { id: "unicorn", emoji: "🦄", name: "Unicorn", color: "#c77dff" },
+    { id: "monkey",  emoji: "🐵", name: "Monkey",  color: "#b07042" },
+    { id: "dog",     emoji: "🐶", name: "Dog",     color: "#e8b36b" },
+    { id: "cat",     emoji: "🐱", name: "Cat",     color: "#ff9ec4" },
+    { id: "penguin", emoji: "🐧", name: "Penguin", color: "#2fa8e8" },
+    { id: "chick",   emoji: "🐥", name: "Chick",   color: "#ffe04a" },
+    { id: "robot",   emoji: "🤖", name: "Robot",   color: "#7fd3c8" },
+    { id: "alien",   emoji: "👽", name: "Alien",   color: "#8fe36b" }
 ];
+const DEFAULT_PIECES = ["fox", "frog", "panda", "unicorn"];
+const MIN_PLAYERS = 2, MAX_PLAYERS = 4;
+
+// Remember choices between visits (optional; game works without it)
+function loadSettings() {
+    try { return JSON.parse(localStorage.getItem("snl-settings")) || {}; } catch { return {}; }
+}
+function saveSettings() {
+    try {
+        localStorage.setItem("snl-settings", JSON.stringify({
+            count: players.length,
+            pieces: pieceChoices
+        }));
+    } catch { /* storage unavailable */ }
+}
+
+const saved = loadSettings();
+let pieceChoices = DEFAULT_PIECES.slice();
+if (Array.isArray(saved.pieces)) {
+    saved.pieces.forEach((id, i) => {
+        if (i < MAX_PLAYERS && PIECES.some(p => p.id === id)) pieceChoices[i] = id;
+    });
+}
+// make sure nobody shares a piece
+pieceChoices = pieceChoices.map((id, i) =>
+    pieceChoices.indexOf(id) === i ? id : PIECES.find(p => !pieceChoices.includes(p.id)).id);
+
+const getPiece = id => PIECES.find(p => p.id === id);
+
+// Game Variables
+let players = [];
+
+function makePlayers(count) {
+    players = [];
+    for (let i = 0; i < count; i++) {
+        players.push({ name: "Player " + (i + 1), position: 1, piece: pieceChoices[i] });
+    }
+}
 
 let currentPlayer = 0;
 let busy = false;
@@ -188,6 +236,13 @@ function drawArt() {
 }
 
 // ---------- Tokens ----------
+function tokenHTML(piece, i) {
+    return `<div class="chip" style="--c:${piece.color}">
+                <span class="chip-face">${piece.emoji}</span>
+                <span class="chip-num">${i + 1}</span>
+            </div>`;
+}
+
 function createTokens() {
     const holder = $("tokens");
     holder.innerHTML = "";
@@ -195,29 +250,123 @@ function createTokens() {
         const t = document.createElement("div");
         t.className = "token";
         t.id = "token-" + i;
-        t.innerHTML = `
-            <svg viewBox="0 0 40 50">
-                <ellipse cx="20" cy="44" rx="15" ry="5" fill="${p.color}" stroke="#2b2140" stroke-width="3"/>
-                <path d="M9 44 Q12 26 20 22 Q28 26 31 44 Z" fill="${p.color}" stroke="#2b2140" stroke-width="3" stroke-linejoin="round"/>
-                <circle cx="20" cy="14" r="10" fill="${p.color}" stroke="#2b2140" stroke-width="3"/>
-                <circle cx="16" cy="10" r="3" fill="#fff" opacity=".7"/>
-                <text x="20" y="40" text-anchor="middle" font-size="11" font-weight="700"
-                      fill="#fff" font-family="Fredoka, sans-serif">${i + 1}</text>
-            </svg>`;
+        t.innerHTML = tokenHTML(getPiece(p.piece), i);
         holder.appendChild(t);
     });
 }
 
+// Spread pieces out when several share one square
 function placeTokens() {
     players.forEach((p, i) => {
         const { x, y } = cellCenter(p.position);
-        const shared = players.some((q, j) => j !== i && q.position === p.position);
-        const shift = shared ? (i === 0 ? -2.2 : 2.2) : 0;
+        const here = players.map((q, j) => q.position === p.position ? j : -1).filter(j => j >= 0);
+        let dx = 0, dy = 0;
+        if (here.length > 1) {
+            const k = here.indexOf(i);
+            const offsets = here.length === 2 ? [[-2.2, 0], [2.2, 0]]
+                          : here.length === 3 ? [[-2.4, 1], [2.4, 1], [0, -2]]
+                          : [[-2.2, -1.8], [2.2, -1.8], [-2.2, 1.8], [2.2, 1.8]];
+            [dx, dy] = offsets[k];
+        }
         const t = $("token-" + i);
-        t.style.left = (x + shift) + "%";
-        t.style.top = (y + 2) + "%";
-        t.style.zIndex = 5 + Math.round(y);
+        t.style.left = (x + dx) + "%";
+        t.style.top = (y + dy) + "%";
+        t.style.zIndex = 5 + Math.round(y + dy);
+        t.classList.toggle("current", i === currentPlayer);
     });
+}
+
+// ---------- Player cards ----------
+function buildPlayerCards() {
+    const box = $("player-info");
+    box.innerHTML = "";
+    box.dataset.count = players.length;
+    players.forEach((p, i) => {
+        const piece = getPiece(p.piece);
+        const card = document.createElement("div");
+        card.className = "player-card";
+        card.id = "card-" + i;
+        card.style.setProperty("--c", piece.color);
+        card.innerHTML = `
+            <button type="button" class="avatar" aria-label="Change ${p.name}'s piece">${piece.emoji}</button>
+            <div class="pinfo">
+                <div class="pname">${p.name}</div>
+                <div class="ppos">Square <span id="player${i + 1}-position">${p.position}</span></div>
+                <button type="button" class="change-piece">Change piece</button>
+            </div>`;
+        card.querySelector(".avatar").addEventListener("click", () => openPicker(i));
+        card.querySelector(".change-piece").addEventListener("click", () => openPicker(i));
+        box.appendChild(card);
+    });
+}
+
+function updateCountPicker() {
+    document.querySelectorAll("#count-picker button").forEach(btn => {
+        const on = +btn.dataset.n === players.length;
+        btn.classList.toggle("on", on);
+        btn.setAttribute("aria-checked", on);
+        btn.setAttribute("role", "radio");
+    });
+}
+
+function setPlayerCount(n) {
+    if (busy || n === players.length) return;
+    const inProgress = players.some(p => p.position > 1);
+    if (inProgress && !confirm("Changing the number of players starts a new game. Continue?")) return;
+    makePlayers(n);
+    saveSettings();
+    restartGame(true);
+}
+
+// ---------- Piece picker ----------
+let pickerFor = null;
+
+function openPicker(i) {
+    if (busy) return;
+    pickerFor = i;
+    $("picker-title").textContent = players[i].name + ": pick your piece";
+    renderPicker();
+    $("picker").hidden = false;
+    $("picker-grid").querySelector(".selected")?.focus();
+}
+
+function renderPicker() {
+    const grid = $("picker-grid");
+    grid.innerHTML = "";
+    PIECES.forEach(piece => {
+        const owner = players.findIndex(p => p.piece === piece.id);
+        const mine = owner === pickerFor;
+        const taken = owner !== -1 && !mine;
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "piece-option" + (mine ? " selected" : "");
+        btn.disabled = taken;
+        btn.style.setProperty("--c", piece.color);
+        btn.innerHTML = `<span class="opt-face">${piece.emoji}</span>
+                         <span class="opt-name">${taken ? "P" + (owner + 1) : piece.name}</span>`;
+        btn.setAttribute("aria-label", piece.name + (taken ? ", taken by " + players[owner].name : ""));
+        btn.addEventListener("click", () => choosePiece(piece.id));
+        grid.appendChild(btn);
+    });
+}
+
+function choosePiece(id) {
+    const i = pickerFor;
+    players[i].piece = id;
+    pieceChoices[i] = id;
+    // keep the stored choices for players not currently playing unique too
+    pieceChoices = pieceChoices.map((pid, k) =>
+        k !== i && pid === id ? PIECES.find(p => !pieceChoices.includes(p.id)).id : pid);
+    saveSettings();
+    createTokens();
+    buildPlayerCards();
+    updateBoard();
+    renderPicker();
+}
+
+function closePicker() {
+    $("picker").hidden = true;
+    pickerFor = null;
 }
 
 // ---------- Update Player Positions ----------
@@ -225,9 +374,8 @@ function updateBoard() {
     placeTokens();
     players.forEach((player, index) => {
         $(`player${index + 1}-position`).textContent = player.position;
+        $("card-" + index).classList.toggle("active", currentPlayer === index);
     });
-    $("card-0").classList.toggle("active", currentPlayer === 0);
-    $("card-1").classList.toggle("active", currentPlayer === 1);
 }
 
 function setMessage(text) {
@@ -316,7 +464,7 @@ async function rollDice() {
     }
 
     // Switch Player
-    currentPlayer = (currentPlayer + 1) % 2;
+    currentPlayer = (currentPlayer + 1) % players.length;
     updateBoard();
     setMessage(message + " Next turn: " + players[currentPlayer].name);
 
@@ -327,7 +475,7 @@ async function rollDice() {
 // ---------- Confetti ----------
 function celebrate() {
     const box = $("confetti");
-    const colors = ["#ff5d5d", "#3fb950", "#ffd23f", "#2fa8e8", "#a65eea", "#ff8c1a"];
+    const colors = [getPiece(players[currentPlayer].piece).color, "#ffd23f", "#2fa8e8", "#ff5d5d", "#3fb950", "#a65eea"];
     for (let i = 0; i < 120; i++) {
         const c = document.createElement("i");
         c.style.left = Math.random() * 100 + "vw";
@@ -340,11 +488,10 @@ function celebrate() {
 }
 
 // ---------- Restart Game ----------
-function restartGame() {
+function restartGame(rebuild) {
     if (busy) return;
 
-    players[0].position = 1;
-    players[1].position = 1;
+    players.forEach(p => (p.position = 1));
     currentPlayer = 0;
 
     $("dice").dataset.value = 1;
@@ -353,12 +500,26 @@ function restartGame() {
     $("roll-button").disabled = false;
     $("confetti").innerHTML = "";
 
+    if (rebuild === true) {
+        createTokens();
+        buildPlayerCards();
+        updateCountPicker();
+    }
     updateBoard();
 }
 
 // Button Events
 $("roll-button").addEventListener("click", rollDice);
-$("restart-button").addEventListener("click", restartGame);
+$("restart-button").addEventListener("click", () => restartGame());
+document.querySelectorAll("#count-picker button").forEach(btn =>
+    btn.addEventListener("click", () => setPlayerCount(+btn.dataset.n)));
+$("picker-close").addEventListener("click", closePicker);
+$("picker").addEventListener("click", e => { if (e.target.id === "picker") closePicker(); });
+document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("picker").hidden) closePicker(); });
 
 // Start Game
+const startCount = Math.min(MAX_PLAYERS, Math.max(MIN_PLAYERS, +saved.count || 2));
+makePlayers(startCount);
+buildPlayerCards();
+updateCountPicker();
 createBoard();

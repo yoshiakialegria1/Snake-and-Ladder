@@ -176,7 +176,7 @@ body {
     position: absolute;
     width: 7%;
     aspect-ratio: 1 / 1;
-    transform: translate(-50%, -70%);
+    transform: translate(-50%, -50%);
     transition: left .22s ease, top .22s ease;
     z-index: 5;
     filter: drop-shadow(0 3px 0 rgba(0,0,0,.35));
@@ -184,9 +184,8 @@ body {
 .token.slide { transition: left .7s ease-in-out, top .7s ease-in-out; }
 .token.hop { animation: hop .22s ease; }
 @keyframes hop {
-    50% { transform: translate(-50%, -110%); }
+    50% { transform: translate(-50%, -95%); }
 }
-.token svg { width: 100%; height: 100%; overflow: visible; }
 
 /* ---------- Side panel ---------- */
 .panel {
@@ -201,9 +200,40 @@ body {
     box-shadow: var(--shadow);
 }
 
+/* Number-of-players selector */
+.setup {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+}
+.setup-label { font-weight: 700; font-size: 18px; }
+.seg {
+    display: flex;
+    border: 3px solid var(--ink);
+    border-radius: 14px;
+    overflow: hidden;
+    box-shadow: 0 4px 0 var(--ink);
+}
+.seg button {
+    font: inherit;
+    font-weight: 700;
+    font-size: 18px;
+    width: 48px;
+    height: 42px;
+    border: 0;
+    background: #fff;
+    color: var(--ink);
+    cursor: pointer;
+}
+.seg button + button { border-left: 3px solid var(--ink); }
+.seg button:hover { background: #fff3c4; }
+.seg button.on { background: var(--yellow); }
+
 .player-info { display: flex; flex-direction: column; gap: 10px; }
 
 .player-card {
+    --c: #ccc;
     display: flex;
     align-items: center;
     gap: 12px;
@@ -212,27 +242,131 @@ body {
     border-radius: 16px;
     background: #fff;
     text-align: left;
-    transition: transform .2s, box-shadow .2s;
-    opacity: .6;
+    transition: transform .2s, box-shadow .2s, opacity .2s;
+    opacity: .65;
 }
 .player-card.active {
     opacity: 1;
-    transform: scale(1.04);
+    transform: scale(1.03);
     box-shadow: 0 4px 0 var(--ink);
+    background: color-mix(in srgb, var(--c) 22%, #fff);
 }
-.player-card.p1.active { background: #ffe0e0; }
-.player-card.p2.active { background: #dcf7d4; }
 .avatar {
-    width: 46px; height: 46px;
+    flex: none;
+    width: 50px; height: 50px;
     display: grid; place-items: center;
+    padding: 0;
     font-size: 28px;
+    line-height: 1;
     border-radius: 50%;
     border: 3px solid var(--ink);
+    background: var(--c);
+    cursor: pointer;
+    box-shadow: 0 3px 0 var(--ink);
+    transition: transform .1s;
 }
-.p1 .avatar { background: var(--p1); }
-.p2 .avatar { background: var(--p2); }
+.avatar:hover { transform: rotate(-8deg) scale(1.05); }
+.pinfo { min-width: 0; }
 .pname { font-weight: 700; font-size: 18px; }
 .ppos  { font-size: 14px; opacity: .8; }
+.change-piece {
+    margin-top: 4px;
+    font: inherit;
+    font-size: 12px;
+    font-weight: 700;
+    padding: 3px 9px;
+    border: 2px solid var(--ink);
+    border-radius: 999px;
+    background: #fff;
+    color: var(--ink);
+    cursor: pointer;
+    white-space: nowrap;
+}
+.change-piece:hover { background: var(--yellow); }
+
+/* ---------- Board pieces (chips) ---------- */
+.chip {
+    position: relative;
+    width: 100%; height: 100%;
+    display: grid; place-items: center;
+    border-radius: 50%;
+    background: var(--c);
+    border: 2px solid var(--ink);
+    box-shadow: inset 0 -3px 0 rgba(0,0,0,.2);
+}
+.chip-face { font-size: clamp(14px, 3.4vw, 26px); line-height: 1; }
+.chip-num {
+    position: absolute;
+    right: -18%; bottom: -14%;
+    min-width: 46%;
+    aspect-ratio: 1;
+    display: grid; place-items: center;
+    font-size: clamp(7px, 1.3vw, 11px);
+    font-weight: 700;
+    color: #fff;
+    background: var(--ink);
+    border-radius: 50%;
+    border: 1.5px solid #fff;
+}
+.token.current .chip { outline: 3px solid #fff; outline-offset: 1px; }
+
+/* ---------- Piece picker ---------- */
+.picker {
+    position: fixed;
+    inset: 0;
+    z-index: 40;
+    display: grid;
+    place-items: center;
+    padding: 16px;
+    background: rgba(43, 33, 64, .55);
+}
+.picker[hidden] { display: none; }
+.picker-box {
+    width: min(420px, 100%);
+    max-height: 90vh;
+    overflow-y: auto;
+    background: var(--cream);
+    border: 4px solid var(--ink);
+    border-radius: 22px;
+    box-shadow: var(--shadow);
+    padding: 18px;
+    text-align: center;
+    animation: pop .25s ease;
+}
+.picker-box h3 { margin: 0 0 14px; font-size: 22px; }
+.picker-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 10px;
+    margin-bottom: 16px;
+}
+.piece-option {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    padding: 8px 2px 6px;
+    font: inherit;
+    color: var(--ink);
+    background: #fff;
+    border: 3px solid var(--ink);
+    border-radius: 14px;
+    cursor: pointer;
+    box-shadow: 0 3px 0 var(--ink);
+    touch-action: manipulation;
+}
+.piece-option:hover:not(:disabled) { transform: translateY(-2px); }
+.opt-face {
+    width: 46px; height: 46px;
+    display: grid; place-items: center;
+    font-size: 26px;
+    border-radius: 50%;
+    border: 2px solid var(--ink);
+    background: var(--c);
+}
+.opt-name { font-size: 12px; font-weight: 700; }
+.piece-option.selected { background: var(--yellow); outline: 3px solid var(--ink); outline-offset: 2px; }
+.piece-option:disabled { opacity: .35; cursor: not-allowed; box-shadow: none; }
 
 /* ---------- Dice ---------- */
 .dice-section { display: flex; flex-direction: column; align-items: center; gap: 8px; }
@@ -344,8 +478,7 @@ body {
 /* ---------- Mobile ---------- */
 @media (max-width: 900px) {
     .panel { flex: 1 1 100%; max-width: 620px; }
-    .player-info { flex-direction: row; }
-    .player-card { flex: 1; }
+    .player-info { display: grid; grid-template-columns: 1fr 1fr; }
 }
 @media (max-width: 480px) {
     body { padding-top: max(12px, env(safe-area-inset-top)); }
@@ -356,8 +489,12 @@ body {
     .pip { width: 12px; height: 12px; }
     .btn { font-size: 18px; padding: 12px 18px; }
     .btn-roll { min-height: 56px; }
-    .avatar { width: 36px; height: 36px; font-size: 20px; }
+    .player-card { padding: 8px; gap: 8px; }
+    .avatar { width: 40px; height: 40px; font-size: 22px; }
     .pname { font-size: 15px; }
+    .ppos { font-size: 13px; }
+    .seg button { width: 42px; height: 38px; }
+    .change-piece { font-size: 11px; padding: 2px 7px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
