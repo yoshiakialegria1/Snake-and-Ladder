@@ -1,6 +1,6 @@
 // Simple offline cache so the game works without internet once loaded
-const CACHE = "snakes-v3";
-const FILES = ["./", "index.html", "style.css", "script.js", "manifest.json", "icon.svg", "icon-192.png", "icon-512.png", "vendor/peerjs.min.js"];
+const CACHE = "snakes-v5";
+const FILES = ["./", "index.html", "style.css", "script.js", "manifest.json", "icon.svg", "icon-192.png", "icon-512.png", "vendor/paho-mqtt-min.js"];
 
 self.addEventListener("install", e => {
     e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)));

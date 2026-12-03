@@ -2,25 +2,26 @@
 
 // =====================================================================
 //  Snakes & Ladders
-//  Modes: Pass & Play (local), Solo vs Bots, Online (room codes, PeerJS)
+//  Modes: Pass & Play (local), Solo vs Bots, Online (room codes, relayed)
 // =====================================================================
 
 // ---------- Board data ----------
-const snakes = {
-    99: 54,
-    70: 55,
-    52: 42,
-    25: 2,
-    95: 72
-};
+// A fresh board is generated for every game (see "Board generator").
+// board = { theme, ladders: {bottom: top}, snakes: {head: tail}, events: {square: {type, ...}} }
+let board = { theme: 0, ladders: {}, snakes: {}, events: {} };
 
-const ladders = {
-    6: 27,
-    11: 40,
-    17: 69,
-    46: 90,
-    60: 85
+// Event squares: what happens when you land on one with a dice roll
+const EVENTS = {
+    boost: { icon: "🚀", label: e => "+" + e.n },
+    trap:  { icon: "🍌", label: e => "−" + e.n },
+    extra: { icon: "🎲", label: () => "" },
+    skip:  { icon: "💤", label: () => "" },
+    swap:  { icon: "🔄", label: () => "" }
 };
+const EVENT_MIX = ["boost", "boost", "boost", "boost", "trap", "trap", "trap", "trap",
+                   "extra", "extra", "skip", "skip", "swap", "swap"];
+
+const THEMES = ["candy", "jungle", "ocean", "sunset"];
 
 const SNAKE_COLORS = [
     ["#3fb950", "#1f7a2e"],
@@ -59,12 +60,6 @@ const PIECES = [
     { id: "ghost",  name: "Ghost",  emoji: "👻" }
 ];
 
-const DIFFICULTIES = {
-    easy:   { label: "Easy",   hint: "Easy: bots have bad luck. They often miss ladders." },
-    normal: { label: "Normal", hint: "Normal: bots roll a fair dice, same as you." },
-    hard:   { label: "Hard",   hint: "Hard: bots get lucky. They dodge snakes and find ladders more often." }
-};
-
 const MIN_PLAYERS = 2, MAX_PLAYERS = 4;
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -93,8 +88,7 @@ const store = {
 // ---------- Game state ----------
 const game = {
     mode: "local",          // "local" | "solo" | "online"
-    difficulty: "normal",
-    players: [],            // { name, character, piece, type: "human"|"bot", position, left, id? }
+    players: [],            // { name, character, piece, type: "human"|"bot", position, left, skip, id? }
     current: 0,
     busy: false,
     over: false,
@@ -119,8 +113,9 @@ function cellCenter(n) {
 
 // ---------- Generate Board ----------
 function createBoard() {
-    const board = $("game-board");
-    board.innerHTML = "";
+    const boardEl = $("game-board");
+    boardEl.innerHTML = "";
+    document.body.dataset.theme = THEMES[board.theme] || THEMES[0];
 
     for (let i = 1; i <= 100; i++) {
         const { row, col } = cellRowCol(i);
@@ -139,12 +134,90 @@ function createBoard() {
             cell.innerHTML = "<span>100 🏆</span>";
         } else {
             cell.textContent = i;
+            const ev = board.events[i];
+            if (ev) {
+                const info = EVENTS[ev.type];
+                cell.classList.add("event", "ev-" + ev.type);
+                const badge = document.createElement("span");
+                badge.className = "ev";
+                badge.textContent = info.icon + info.label(ev);
+                cell.appendChild(badge);
+            }
         }
 
-        board.appendChild(cell);
+        boardEl.appendChild(cell);
     }
 
     drawArt();
+}
+
+// Swap in a new board (new snakes, ladders, event squares and colours)
+function setBoard(next) {
+    if (!next || typeof next !== "object" || !next.ladders || !next.snakes) return;
+    board = { theme: next.theme | 0, ladders: next.ladders, snakes: next.snakes, events: next.events || {} };
+    createBoard();
+}
+
+// ---------- Board generator ----------
+function generateBoard() {
+    const rand = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
+    const rowOf = n => Math.floor((n - 1) / 10);
+    const used = new Set([1, 100]);
+    const ladders = {}, snakes = {};
+
+    // Pick `count` links whose ends are on different rows and not already used
+    const place = (count, target, minRows, maxRows, lowMax, highMax) => {
+        let placed = 0, tries = 0;
+        while (placed < count && tries++ < 500) {
+            const low = rand(2, lowMax);
+            const rows = rand(minRows, maxRows);
+            const high = Math.min(highMax, (rowOf(low) + rows) * 10 + rand(1, 10));
+            if (rowOf(high) <= rowOf(low) || used.has(low) || used.has(high)) continue;
+            // keep ends from crowding the same square neighbourhood
+            if ([low - 1, low + 1, high - 1, high + 1].some(x => used.has(x)) && tries < 300) continue;
+            used.add(low); used.add(high);
+            if (target === ladders) ladders[low] = high; else snakes[high] = low;
+            placed++;
+        }
+    };
+    place(rand(5, 6), ladders, 1, 5, 80, 98);     // ladders: bottom -> top
+    place(rand(5, 6), snakes, 1, 5, 85, 99);      // snakes: head -> tail
+    // every board gets one nasty snake near the finish
+    if (!Object.keys(snakes).some(h => +h >= 90)) {
+        for (let tries = 0; tries < 100; tries++) {
+            const head = rand(91, 99), tail = rand(20, 70);
+            if (used.has(head) || used.has(tail)) continue;
+            used.add(head); used.add(tail);
+            snakes[head] = tail;
+            break;
+        }
+    }
+
+    // Event squares on plain squares. Boosts and traps always land on a plain square.
+    const events = {};
+    const reserved = new Set(used);
+    const mix = EVENT_MIX.slice().sort(() => Math.random() - 0.5);
+    for (const type of mix) {
+        for (let tries = 0; tries < 60; tries++) {
+            const sq = rand(3, 98);
+            if (reserved.has(sq)) continue;
+            const ev = { type };
+            if (type === "boost" || type === "trap") {
+                ev.n = rand(1, 4);
+                ev.to = type === "boost" ? sq + ev.n : sq - ev.n;
+                if (ev.to < 2 || ev.to > 99 || reserved.has(ev.to)) continue;
+                reserved.add(ev.to);
+            }
+            reserved.add(sq);
+            events[sq] = ev;
+            break;
+        }
+    }
+
+    // different colours from the last board
+    let theme = rand(0, THEMES.length - 1);
+    if (theme === board.theme) theme = (theme + 1) % THEMES.length;
+    return { theme, ladders, snakes, events };
 }
 
 // ---------- SVG drawing helpers ----------
@@ -208,25 +281,31 @@ function drawSnake(svg, head, tail, colors) {
 
     const g = el("g", {}, svg);
 
-    // Body drawn as overlapping circles that taper toward the tail
-    const layers = [
-        { fill: "rgba(0,0,0,.22)", extra: .5, off: [.6, .9] },
-        { fill: "#2b2140", extra: .45, off: [0, 0] },
-        { fill: colors[1], extra: 0, off: [0, 0] }
-    ];
-    layers.forEach(layer => {
-        const lg = el("g", { fill: layer.fill, transform: `translate(${layer.off[0]} ${layer.off[1]})` }, g);
-        pts.forEach(([x, y], i) => {
-            const r = 2.1 - (i / N) * 1.5 + layer.extra;
-            el("circle", { cx: x, cy: y, r }, lg);
-        });
+    // Body: one tapered outline shape (wide at the head, thin at the tail)
+    const radius = i => 2.1 - (i / N) * 1.5;
+    const left = [], right = [];
+    pts.forEach(([x, y], i) => {
+        const [ax, ay] = pts[Math.max(0, i - 1)];
+        const [bx, by] = pts[Math.min(N, i + 1)];
+        const l = Math.hypot(bx - ax, by - ay) || 1;
+        const ox = -(by - ay) / l * radius(i), oy = (bx - ax) / l * radius(i);
+        left.push(`${(x + ox).toFixed(2)} ${(y + oy).toFixed(2)}`);
+        right.push(`${(x - ox).toFixed(2)} ${(y - oy).toFixed(2)}`);
     });
-    // lighter stripes / belly pattern
+    const body = `M${left.join("L")}L${right.reverse().join("L")}Z`;
+    el("path", { d: body, fill: "rgba(0,0,0,.22)", stroke: "rgba(0,0,0,.22)", "stroke-width": .9,
+                 "stroke-linejoin": "round", transform: "translate(.6 .9)" }, g);
+    el("path", { d: body, fill: colors[1], stroke: "#2b2140", "stroke-width": .9,
+                 "stroke-linejoin": "round" }, g);
+    // lighter spots
+    let spots = "";
     pts.forEach(([x, y], i) => {
         if (i % 5 === 0 && i > 2 && i < N - 2) {
-            el("circle", { cx: x, cy: y, r: (2.1 - (i / N) * 1.5) * .6, fill: colors[0] }, g);
+            const r = (radius(i) * .6).toFixed(2);
+            spots += `M${(x - r).toFixed(2)} ${y.toFixed(2)}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0`;
         }
     });
+    el("path", { d: spots, fill: colors[0] }, g);
 
     // Head
     const [hx, hy] = pts[0];
@@ -247,8 +326,8 @@ function drawSnake(svg, head, tail, colors) {
 function drawArt() {
     const svg = $("board-art");
     svg.innerHTML = "";
-    Object.entries(ladders).forEach(([from, to]) => drawLadder(svg, +from, +to));
-    Object.entries(snakes).forEach(([head, tail], i) =>
+    Object.entries(board.ladders).forEach(([from, to]) => drawLadder(svg, +from, +to));
+    Object.entries(board.snakes).forEach(([head, tail], i) =>
         drawSnake(svg, +head, +tail, SNAKE_COLORS[i % SNAKE_COLORS.length]));
 }
 
@@ -290,6 +369,8 @@ function createTokens() {
     });
 }
 
+const TOKEN_SIZE = 7;    // token width as % of the board (matches .token in style.css)
+
 // Spread pieces out when several share one square
 function placeTokens() {
     game.players.forEach((p, i) => {
@@ -306,8 +387,11 @@ function placeTokens() {
             [dx, dy] = offsets[k];
         }
         const t = $("token-" + i);
-        t.style.left = (x + dx) + "%";
-        t.style.top = (y + dy) + "%";
+        // Tokens are 7% of the board wide, so board units convert to % of token size
+        const tx = ((x + dx) / TOKEN_SIZE * 100 - 50).toFixed(1);
+        const ty = ((y + dy) / TOKEN_SIZE * 100 - 50).toFixed(1);
+        const transform = `translate3d(${tx}%, ${ty}%, 0)`;
+        if (t.style.transform !== transform) t.style.transform = transform;
         t.style.zIndex = 5 + Math.round(y + dy);
         t.classList.toggle("current", i === game.current && !game.over);
         t.classList.toggle("gone", !!p.left);
@@ -347,6 +431,7 @@ function updateBoard() {
     game.players.forEach((player, index) => {
         $(`player${index + 1}-position`).textContent = player.position;
         $("card-" + index).classList.toggle("active", game.current === index && !game.over);
+        $("card-" + index).classList.toggle("skipping", !!player.skip);
     });
 }
 
@@ -402,6 +487,7 @@ function updateControls() {
 //  Game engine
 // =====================================================================
 
+// Next player still in the game (ignores "miss a turn")
 function nextIndex(i) {
     const n = game.players.length;
     for (let k = 1; k <= n; k++) {
@@ -411,56 +497,69 @@ function nextIndex(i) {
     return i;
 }
 
-// What would happen if a player at `pos` rolled `value`
-function landing(pos, value) {
-    const t = pos + value;
-    if (t > 100) return "over";
-    if (t === 100) return "win";
-    if (ladders[t]) return "ladder";
-    if (snakes[t]) return "snake";
-    return "plain";
+// Who plays after player i, honouring "miss a turn".
+// Returns { next, skipped: [players whose missed turn is used up] } without changing anything.
+function turnAfter(i, moverGetsSkip) {
+    const n = game.players.length;
+    const flags = game.players.map(p => !!p.skip);
+    if (moverGetsSkip) flags[i] = true;
+    const skipped = [];
+    let j = i;
+    for (let k = 0; k < n * 2; k++) {
+        j = (j + 1) % n;
+        if (game.players[j].left) continue;
+        if (flags[j]) { flags[j] = false; skipped.push(j); continue; }
+        return { next: j, skipped };
+    }
+    return { next: i, skipped };
 }
 
-// Dice roll. Bots in solo mode get their luck adjusted by difficulty.
-function rollFor(i) {
-    const d6 = () => Math.floor(Math.random() * 6) + 1;
-    const p = game.players[i];
-    let roll = d6();
-    if (game.mode !== "solo" || p.type !== "bot") return roll;
+function useSkips(skipped) {
+    (skipped || []).forEach(k => { if (game.players[k]) game.players[k].skip = false; });
+}
 
-    if (game.difficulty === "easy") {
-        // Bad luck: a roll that would hit a ladder or win is usually re-rolled
-        const l = landing(p.position, roll);
-        if ((l === "ladder" || l === "win") && Math.random() < 0.7) roll = d6();
-    } else if (game.difficulty === "hard") {
-        // Good luck: sometimes finds the best square, and usually dodges snakes
-        if (Math.random() < 0.35) {
-            for (let v = 6; v >= 1; v--) {
-                const l = landing(p.position, v);
-                if (l === "win" || l === "ladder") return v;
-            }
-        }
-        const l = landing(p.position, roll);
-        if ((l === "snake" || l === "over") && Math.random() < 0.8) roll = d6();
-    }
-    return roll;
+// Everyone, bots included, rolls the same fair dice
+function rollFor() {
+    return Math.floor(Math.random() * 6) + 1;
 }
 
 // Work out a whole move up front, so every device can replay the same one
 function computeMove(i, dice) {
     const from = game.players[i].position;
-    const move = { i, dice, from, walk: from, end: from, kind: null, win: false, next: i };
+    const move = { i, dice, from, walk: from, end: from, kind: null, event: null, win: false, next: i, skipped: [] };
     const target = from + dice;
     if (target > 100) {
         move.kind = "over";
     } else {
         move.walk = target;
         move.end = target;
-        if (ladders[target]) { move.end = ladders[target]; move.kind = "ladder"; }
-        else if (snakes[target]) { move.end = snakes[target]; move.kind = "snake"; }
+        if (board.ladders[target]) { move.end = board.ladders[target]; move.kind = "ladder"; }
+        else if (board.snakes[target]) { move.end = board.snakes[target]; move.kind = "snake"; }
+        else if (board.events[target]) {
+            const ev = board.events[target];
+            move.event = { type: ev.type };
+            if (ev.type === "boost" || ev.type === "trap") {
+                move.event.n = ev.n;
+                move.end = ev.to;
+            } else if (ev.type === "swap") {
+                // trade places with a random other player who is somewhere else
+                const others = game.players
+                    .map((p, k) => k)
+                    .filter(k => k !== i && !game.players[k].left && game.players[k].position !== target);
+                if (others.length) {
+                    const other = others[Math.floor(Math.random() * others.length)];
+                    move.event.other = other;
+                    move.end = game.players[other].position;
+                }
+            }
+        }
         move.win = move.end === 100;
     }
-    if (!move.win) move.next = nextIndex(i);
+    if (move.win) return move;
+    if (move.event?.type === "extra") return move;          // roll again: next stays i
+    const turn = turnAfter(i, move.event?.type === "skip");
+    move.next = turn.next;
+    move.skipped = turn.skipped;
     return move;
 }
 
@@ -529,17 +628,20 @@ async function playMove(move) {
             setMessage(`${player.name} got bitten by a snake! 🐍`);
             await slide(move.i, move.end);
             message = `${player.name} got bitten by a snake!`;
+        } else if (move.event) {
+            message = await playEvent(move, player);
         } else {
             message = `${player.name} moved to ${player.position}.`;
         }
         if (stale()) return;
     }
     player.position = move.end;
+    if (move.event?.type === "skip") player.skip = true;
 
     if (move.win) {
         game.over = true;
         game.busy = false;
-        setMessage(`🎉 ${player.name} WINS THE GAME! 🎉`);
+        setMessage(player.name === "You" ? "🎉 YOU WIN THE GAME! 🎉" : `🎉 ${player.name} WINS THE GAME! 🎉`);
         updateBoard();
         updateBanner(move.i);
         updateControls();
@@ -547,10 +649,50 @@ async function playMove(move) {
         return;
     }
 
+    const missed = (move.skipped || []).map(k => game.players[k]?.name).filter(Boolean);
+    useSkips(move.skipped);
+    if (missed.length) message += ` 💤 ${missed.join(" and ")} ${missed.length > 1 ? "miss" : "misses"} a turn.`;
     game.current = move.next;
     game.busy = false;
-    setMessage(`${message} Next turn: ${game.players[game.current].name}`);
+    setMessage(move.event?.type === "extra" ? message : `${message} Next turn: ${game.players[game.current].name}`);
     startTurn();
+}
+
+// Act out an event square. Returns the message to show afterwards.
+async function playEvent(move, player) {
+    const ev = move.event;
+    const name = player.name;
+    switch (ev.type) {
+        case "boost":
+            setMessage(`🚀 ${name} hit a rocket square!`);
+            await sleep(350);
+            await slide(move.i, move.end);
+            return `🚀 ${name} zoomed ahead ${ev.n}!`;
+        case "trap":
+            setMessage(`🍌 ${name} slipped on a banana!`);
+            await sleep(350);
+            await slide(move.i, move.end);
+            return `🍌 ${name} slipped back ${ev.n}.`;
+        case "extra":
+            await sleep(450);
+            return `🎲 Lucky square! ${name} rolls again.`;
+        case "skip":
+            await sleep(450);
+            return `💤 ${name} dozed off and will miss a turn.`;
+        case "swap": {
+            const other = game.players[ev.other];
+            if (!other) { await sleep(450); return `🔄 ${name} found a swap square, but there was nobody to swap with.`; }
+            setMessage(`🔄 ${name} swaps places with ${other.name}!`);
+            await sleep(350);
+            const mine = player.position;
+            $("token-" + ev.other).classList.add("slide");
+            other.position = mine;
+            await slide(move.i, move.end);
+            $("token-" + ev.other).classList.remove("slide");
+            return `🔄 ${name} swapped places with ${other.name}.`;
+        }
+    }
+    return `${name} moved to ${player.position}.`;
 }
 
 // Roll for the current player. Runs on this device for local/solo games,
@@ -568,7 +710,12 @@ function onRollClick() {
     if (game.mode === "online" && net.role === "guest") {
         game.waitingForHost = true;
         updateControls();
-        net.conn.send({ t: "roll" });
+        guestSend({ t: "roll" });
+        // If the request got lost, let them try again
+        const mySession = session;
+        setTimeout(() => {
+            if (mySession === session && game.waitingForHost) { game.waitingForHost = false; updateControls(); }
+        }, 5000);
         return;
     }
     doRoll();
@@ -583,9 +730,8 @@ function startTurn() {
     const p = game.players[game.current];
     // Online: if the player whose turn it is has left, the host passes the turn on
     if (game.mode === "online" && net?.role === "host" && p.left && nextIndex(game.current) !== game.current) {
-        game.current = nextIndex(game.current);
-        broadcast({ t: "turn", current: game.current });
-        return startTurn();
+        passTurnFrom(game.current);
+        return;
     }
     if (game.mode === "solo" && p.type === "bot") {
         const mySession = session;
@@ -593,10 +739,21 @@ function startTurn() {
     }
 }
 
-function resetGame() {
+// Host only: the current player has gone, so move on and tell everyone
+function passTurnFrom(idx) {
+    const turn = turnAfter(idx, false);
+    useSkips(turn.skipped);
+    game.current = turn.next;
+    broadcast(stateMessage());
+    startTurn();
+}
+
+// Start a fresh game on a new board. Guests pass the board the host sent.
+function resetGame(nextBoard) {
     session++;
     clearTimeout(botTimer);
-    game.players.forEach(p => (p.position = 1));
+    setBoard(nextBoard || generateBoard());
+    game.players.forEach(p => { p.position = 1; p.skip = false; });
     game.current = nextIndex(game.players.length - 1);
     game.busy = false;
     game.over = false;
@@ -605,20 +762,19 @@ function resetGame() {
     $("dice-result").textContent = "Dice: 0";
     $("confetti").innerHTML = "";
     document.querySelectorAll(".token").forEach(t => t.classList.remove("hop", "slide"));
-    setMessage("New game! Roll the dice to begin.");
+    setMessage("New map! Roll the dice to begin.");
     startTurn();
 }
 
-function startGame(playerList, mode, difficulty) {
+function startGame(playerList, mode, firstBoard) {
     game.mode = mode;
-    game.difficulty = difficulty || "normal";
     game.players = playerList.map(p => ({
         name: p.name, character: p.character, piece: p.piece,
-        type: p.type || "human", id: p.id, position: 1, left: false
+        type: p.type || "human", id: p.id, position: 1, left: false, skip: false
     }));
 
     $("mode-badge").textContent =
-        mode === "solo" ? `Solo vs Bots · ${DIFFICULTIES[game.difficulty].label}`
+        mode === "solo" ? "Solo vs Bots"
         : mode === "online" ? `Online · Room ${net.code}`
         : "Pass & Play";
 
@@ -626,7 +782,7 @@ function startGame(playerList, mode, difficulty) {
     $("game").hidden = false;
     createTokens();
     buildPlayerCards();
-    resetGame();
+    resetGame(firstBoard);
     window.scrollTo(0, 0);
 }
 
@@ -634,7 +790,9 @@ function onRestartClick() {
     if (game.busy) return;
     if (game.mode === "online") {
         if (net.role !== "host") return;
-        broadcast({ t: "restart" });
+        const next = generateBoard();
+        broadcast({ t: "restart", n: net.seq, board: next });
+        return resetGame(next);
     }
     resetGame();
 }
@@ -655,7 +813,7 @@ function backToMenu() {
 function celebrate(mainColor) {
     const box = $("confetti");
     const colors = [mainColor, "#ffd23f", "#2fa8e8", "#ff5d5d", "#3fb950", "#a65eea"];
-    for (let i = 0; i < 120; i++) {
+    for (let i = 0; i < 70; i++) {
         const c = document.createElement("i");
         c.style.left = Math.random() * 100 + "vw";
         c.style.background = colors[i % colors.length];
@@ -673,7 +831,6 @@ function celebrate(mainColor) {
 const setup = {
     mode: "local",
     count: Math.min(MAX_PLAYERS, Math.max(MIN_PLAYERS, +store.get("count", 2) || 2)),
-    difficulty: DIFFICULTIES[store.get("difficulty")] ? store.get("difficulty") : "normal",
     slots: []     // one per seat: { name, character, piece }
 };
 
@@ -698,7 +855,6 @@ const setup = {
 
 function saveSetup() {
     store.set("count", setup.count);
-    store.set("difficulty", setup.difficulty);
     store.set("slots", setup.slots);
 }
 
@@ -747,23 +903,12 @@ function slotRow({ label, name, placeholder, character, piece, editable, onName,
 function renderSetup() {
     const solo = setup.mode === "solo";
     $("setup-title").textContent = solo ? "Solo vs Bots" : "Pass & Play";
-    $("difficulty-row").hidden = !solo;
-    $("difficulty-hint").hidden = !solo;
-    $("difficulty-hint").textContent = DIFFICULTIES[setup.difficulty].hint;
-
     document.querySelectorAll("#count-picker button").forEach(b => {
         const on = +b.dataset.n === setup.count;
         b.classList.toggle("on", on);
         b.setAttribute("role", "radio");
         b.setAttribute("aria-checked", on);
     });
-    document.querySelectorAll("#difficulty-picker button").forEach(b => {
-        const on = b.dataset.d === setup.difficulty;
-        b.classList.toggle("on", on);
-        b.setAttribute("role", "radio");
-        b.setAttribute("aria-checked", on);
-    });
-
     const list = $("slot-list");
     list.innerHTML = "";
     for (let i = 0; i < setup.count; i++) {
@@ -830,7 +975,7 @@ function startFromSetup() {
         });
     }
     saveSetup();
-    startGame(list, setup.mode, setup.difficulty);
+    startGame(list, setup.mode);
 }
 
 // ---------- Character / piece picker ----------
@@ -882,12 +1027,13 @@ function closePicker() {
 //  Online play
 //  One player hosts a room; the host's device rolls the dice and tells
 //  everyone the result, so every screen shows the same game.
-//  Browsers connect directly to each other with PeerJS (WebRTC).
+//  Messages travel through a free public relay (MQTT over WebSocket),
+//  so it works on any network: no direct device-to-device link is needed.
 // =====================================================================
 
-const ROOM_PREFIX = "snl-room-";
 const CODE_LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const SILENT_MS = 20000;    // how long a player can be unreachable on their turn
+const HOST_GONE_MS = 30000; // how long guests wait for a host who has gone quiet
 
 const profile = (() => {
     const p = store.get("profile", {});
@@ -928,47 +1074,92 @@ function renderOnlineProfile() {
     }));
 }
 
-// The PeerJS library is only loaded when someone chooses Online
-let peerLib = null;
-function loadPeerLib() {
-    if (window.Peer) return Promise.resolve();
-    if (!peerLib) {
-        peerLib = new Promise((resolve, reject) => {
+// The relay library is only loaded when someone chooses Online
+let relayLib = null;
+function loadRelayLib() {
+    if (window.Paho) return Promise.resolve();
+    if (!relayLib) {
+        relayLib = new Promise((resolve, reject) => {
             const s = document.createElement("script");
-            s.src = "vendor/peerjs.min.js";
+            s.src = "vendor/paho-mqtt-min.js";
             s.onload = resolve;
-            s.onerror = () => { peerLib = null; reject(new Error("load failed")); };
+            s.onerror = () => { relayLib = null; reject(new Error("load failed")); };
             document.head.appendChild(s);
         });
     }
-    return peerLib;
+    return relayLib;
 }
 
-// Optional ?peerhost=…&peerport=… lets you point at your own PeerJS server
-function peerOptions() {
-    const q = new URLSearchParams(location.search);
-    const host = q.get("peerhost");
-    if (!host) return {};
-    return { host, port: +q.get("peerport") || 9000, path: q.get("peerpath") || "/", secure: q.get("peersecure") === "1" };
-}
+// Free public relay services. The first letter of a room code says which
+// relay the room lives on, so everyone in a room uses the same one.
+// The first relay uses the normal web port, so it works on almost any network.
+let RELAYS = [
+    { url: "wss://public.cloud.shiftr.io:443/", user: "public", pass: "public", letters: "ABCDEFGH" },
+    { url: "wss://broker.emqx.io:8084/mqtt", letters: "JKLMNPQR" },
+    { url: "wss://broker.hivemq.com:8884/mqtt", letters: "STUVWXYZ" }
+];
+// Optional ?relay=wss://host:port/path points the game at your own MQTT relay
+(() => {
+    const custom = new URLSearchParams(location.search).get("relay");
+    if (/^wss?:\/\//.test(custom || "")) RELAYS = [{ url: custom, letters: "ABCDEFGHJKLMNPQRSTUVWXYZ" }];
+})();
 
-function makeCode() {
-    let code = "";
-    for (let i = 0; i < 5; i++) code += CODE_LETTERS[Math.floor(Math.random() * CODE_LETTERS.length)];
+const relayForCode = code => RELAYS.find(r => r.letters.includes(code[0])) || RELAYS[0];
+const roomTopic = code => "snl-game-v1/" + code;
+const randomId = () => Math.random().toString(36).slice(2, 10) + Math.random().toString(36).slice(2, 6);
+
+function makeCode(relay) {
+    let code = relay.letters[Math.floor(Math.random() * relay.letters.length)];
+    for (let i = 0; i < 4; i++) code += CODE_LETTERS[Math.floor(Math.random() * CODE_LETTERS.length)];
     return code;
 }
 
-function peerErrorText(err) {
-    switch (err && err.type) {
-        case "peer-unavailable": return "Room not found. Check the code and try again.";
-        case "network":
-        case "server-error":
-        case "socket-error":
-        case "socket-closed": return "Can't reach the online service. Check your internet and try again.";
-        case "browser-incompatible": return "This browser doesn't support online play.";
-        default: return "Online connection problem. Please try again.";
-    }
+// Connect to a relay. Resolves with { subscribe, publish, close }.
+// `will` is a message the relay sends for us if our connection drops.
+function openRelay(relay, { will, onMessage, onBack }) {
+    return new Promise((resolve, reject) => {
+        const client = new Paho.Client(relay.url, "snl-" + randomId());
+        const topics = new Set();
+        let closed = false;
+        const api = {
+            subscribe(topic) { topics.add(topic); if (client.isConnected()) client.subscribe(topic); },
+            publish(topic, data) {
+                if (closed || !client.isConnected()) return false;
+                try { client.send(topic, JSON.stringify(data), 0, false); return true; } catch { return false; }
+            },
+            close() { closed = true; try { client.disconnect(); } catch { /* not connected */ } }
+        };
+        client.onMessageArrived = m => {
+            if (closed) return;
+            let data;
+            try { data = JSON.parse(m.payloadString); } catch { return; }
+            if (data && typeof data === "object") onMessage(data);
+        };
+        // After an automatic reconnect: listen again, then let the game catch up
+        client.onConnected = reconnected => {
+            if (!reconnected || closed) return;
+            topics.forEach(t => client.subscribe(t));
+            onBack?.();
+        };
+        const options = {
+            timeout: 8,
+            keepAliveInterval: 15,
+            cleanSession: true,
+            reconnect: true,
+            onSuccess: () => resolve(api),
+            onFailure: () => { closed = true; reject(new Error("relay unreachable")); }
+        };
+        if (relay.user) { options.userName = relay.user; options.password = relay.pass; }
+        if (will) {
+            const w = new Paho.Message(JSON.stringify(will.data));
+            w.destinationName = will.topic;
+            options.willMessage = w;
+        }
+        try { client.connect(options); } catch (e) { reject(e); }
+    });
 }
+
+const OFFLINE_TEXT = "Can't reach the online service. Check your internet and try again.";
 
 // Make a joining player's details safe and unique within the room
 function sanitizeProfile(p, lobby, selfId) {
@@ -982,127 +1173,163 @@ function sanitizeProfile(p, lobby, selfId) {
     return { name, character, piece: PIECES.some(x => x.id === p?.piece) ? p.piece : "pawn" };
 }
 
+const publicPlayers = list => list.map(({ id, name, character, piece }) => ({ id, name, character, piece }));
+
 // ---------- Hosting ----------
-async function createRoom(attempt = 0) {
+async function createRoom() {
     setStatus("online-status", "Creating room…");
-    try { await loadPeerLib(); }
+    try { await loadRelayLib(); }
     catch { return setStatus("online-status", "Online play couldn't load. Check your internet.", true); }
 
     leaveOnline();
-    const code = makeCode();
-    const peer = new Peer(ROOM_PREFIX + code, peerOptions());
-    const mine = { role: "host", peer, code, conns: [], mySlot: 0, started: false,
-                   lobby: [{ ...myProfile(), id: "host" }] };
+    const mine = { role: "host", code: null, base: null, relay: null, mySlot: 0, started: false, seq: 0,
+                   lobby: [{ ...myProfile(), id: "host" }], seen: {} };
     net = mine;
 
-    peer.on("open", () => {
-        if (net !== mine) return;
-        setStatus("online-status", "");
-        showMenu("lobby");
-        renderLobby();
-    });
-    // Keep-alive: if the player whose turn it is goes silent, pass the turn on
+    for (const relay of RELAYS) {
+        const code = makeCode(relay);
+        const base = roomTopic(code);
+        let link;
+        try {
+            link = await openRelay(relay, {
+                will: { topic: base + "/down", data: { t: "hostlost" } },
+                onMessage: msg => { if (net === mine) hostHandle(msg); },
+                onBack: () => { if (net === mine) hostResync(); }
+            });
+        } catch { continue; }
+        if (net !== mine) return link.close();       // cancelled while connecting
+        Object.assign(mine, { relay: link, code, base });
+        link.subscribe(base + "/up");
+        break;
+    }
+    if (net !== mine) return;
+    if (!mine.relay) {
+        net = null;
+        return setStatus("online-status", OFFLINE_TEXT, true);
+    }
+
+    setStatus("online-status", "");
+    showMenu("lobby");
+    renderLobby();
+
+    // Keep-alive: tells guests the host is there, and passes the turn on
+    // if the player whose turn it is has gone silent
     mine.heartbeat = setInterval(() => {
         if (net !== mine) return clearInterval(mine.heartbeat);
-        broadcast({ t: "ping" });
+        broadcast({ t: "ping", n: mine.seq });
         if (!mine.started || game.busy || game.over) return;
         const cur = game.players[game.current];
-        const conn = mine.conns.find(c => c.peer === cur.id);
-        if (conn && Date.now() - conn.lastSeen > SILENT_MS) {
-            hostDrop(conn);
-            try { conn.close(); } catch { /* already closed */ }
-        }
+        if (cur.id !== "host" && !cur.left && Date.now() - (mine.seen[cur.id] || 0) > SILENT_MS) hostDrop(cur.id);
     }, 4000);
-    peer.on("connection", conn => {
-        conn.on("data", msg => { if (net === mine) hostHandle(conn, msg); });
-        conn.on("close", () => { if (net === mine) hostDrop(conn); });
-        conn.on("error", () => { if (net === mine) hostDrop(conn); });
-    });
-    peer.on("disconnected", () => { if (net === mine && !peer.destroyed) peer.reconnect(); });
-    peer.on("error", err => {
-        if (net !== mine) return;
-        if (err.type === "unavailable-id" && attempt < 3) return createRoom(attempt + 1);
-        if (mine.started) return;                    // game continues over existing links
-        leaveOnline();
-        showMenu("online");
-        setStatus("online-status", peerErrorText(err), true);
-    });
 }
 
-function hostHandle(conn, msg) {
-    if (!msg || typeof msg !== "object") return;
-    conn.lastSeen = Date.now();
-    if (msg.t === "bye") return hostDrop(conn);
-    if (msg.t === "pong") return;
-    const known = net.lobby.some(p => p.id === conn.peer);
+function broadcast(msg) {
+    if (!net || net.role !== "host") return;
+    if (msg.t === "move") msg.n = ++net.seq;
+    net.relay.publish(net.base + "/down", msg);
+}
+function sendTo(id, msg) { net.relay.publish(net.base + "/to/" + id, msg); }
 
-    if (msg.t === "join" && !known) {
-        if (net.started) { conn.send({ t: "error", msg: "That game has already started." }); return; }
-        if (net.lobby.length >= MAX_PLAYERS) { conn.send({ t: "error", msg: "That room is full." }); return; }
-        net.lobby.push({ ...sanitizeProfile(msg.profile, net.lobby, conn.peer), id: conn.peer });
-        net.conns.push(conn);
-        conn.lastSeen = Date.now();
-        broadcastLobby();
-    } else if (msg.t === "profile" && known && !net.started) {
-        const entry = net.lobby.find(p => p.id === conn.peer);
-        Object.assign(entry, sanitizeProfile(msg.profile, net.lobby, conn.peer));
-        broadcastLobby();
-    } else if (msg.t === "roll" && known && net.started) {
-        const idx = game.players.findIndex(p => p.id === conn.peer);
-        if (idx === game.current && !game.busy && !game.over) doRoll();
+function stateMessage() {
+    return {
+        t: "state", n: net.seq, current: game.current, over: game.over,
+        board,
+        players: game.players.map(({ id, name, character, piece, position, left, skip }) =>
+            ({ id, name, character, piece, position, left, skip }))
+    };
+}
+
+// Host came back after a connection drop: put everyone back in step
+function hostResync() {
+    if (net.started) broadcast(stateMessage());
+    else broadcastLobby();
+}
+
+function hostHandle(msg) {
+    const id = msg.id;
+    if (typeof id !== "string" || !id || id === "host" || id.length > 40) return;
+    net.seen[id] = Date.now();
+    const known = net.lobby.some(p => p.id === id);
+
+    if (msg.t === "bye") { if (known) hostDrop(id); return; }
+
+    if (!known) {
+        if (msg.t !== "join") return;
+        if (net.started) return sendTo(id, { t: "error", msg: "That game has already started." });
+        if (net.lobby.length >= MAX_PLAYERS) return sendTo(id, { t: "error", msg: "That room is full." });
+        net.lobby.push({ ...sanitizeProfile(msg.profile, net.lobby, id), id });
+        return broadcastLobby();
+    }
+
+    // A player we thought had gone is back
+    if (net.started) {
+        const idx = game.players.findIndex(p => p.id === id);
+        if (idx !== -1 && game.players[idx].left) {
+            game.players[idx].left = false;
+            buildPlayerCards();
+            updateBoard();
+            setMessage(`${game.players[idx].name} is back!`);
+            if (!game.busy) broadcast(stateMessage());
+        }
+    }
+
+    switch (msg.t) {
+        case "join":                       // asked again (e.g. their first try was lost)
+            if (net.started) sendTo(id, stateMessage()); else broadcastLobby();
+            break;
+        case "sync":
+            if (net.started) { if (!game.busy) sendTo(id, stateMessage()); }
+            else broadcastLobby();
+            break;
+        case "profile":
+            if (!net.started) {
+                Object.assign(net.lobby.find(p => p.id === id), sanitizeProfile(msg.profile, net.lobby, id));
+                broadcastLobby();
+            }
+            break;
+        case "roll": {
+            if (!net.started) break;
+            const idx = game.players.findIndex(p => p.id === id);
+            if (idx === game.current && !game.busy && !game.over) doRoll();
+            break;
+        }
     }
 }
 
-function hostDrop(conn) {
-    const had = net.conns.includes(conn);
-    net.conns = net.conns.filter(c => c !== conn);
-    if (!had) return;
+function hostDrop(id) {
     if (!net.started) {
-        net.lobby = net.lobby.filter(p => p.id !== conn.peer);
+        net.lobby = net.lobby.filter(p => p.id !== id);
         broadcastLobby();
         return;
     }
-    const idx = game.players.findIndex(p => p.id === conn.peer);
+    const idx = game.players.findIndex(p => p.id === id);
     if (idx === -1 || game.players[idx].left) return;
     markLeft(idx);
     broadcast({ t: "left", index: idx });
     // If it was their turn, pass it on
-    if (!game.over && game.current === idx && !game.busy) {
-        game.current = nextIndex(idx);
-        broadcast({ t: "turn", current: game.current });
-        startTurn();
-    }
+    if (!game.over && game.current === idx && !game.busy) passTurnFrom(idx);
 }
 
 function markLeft(idx) {
     const p = game.players[idx];
+    if (!p || p.left) return;
     p.left = true;
     buildPlayerCards();
     updateBoard();
     setMessage(`${p.name} left the game.`);
 }
 
-function broadcast(msg) {
-    if (!net || net.role !== "host") return;
-    net.conns.forEach(c => { if (c.open) c.send(msg); });
-}
-
 function broadcastLobby() {
-    const players = net.lobby.map(({ name, character, piece }) => ({ name, character, piece }));
-    net.conns.forEach(c => {
-        if (c.open) c.send({ t: "lobby", players, you: net.lobby.findIndex(p => p.id === c.peer) });
-    });
+    broadcast({ t: "lobby", players: publicPlayers(net.lobby) });
     renderLobby();
 }
 
 function hostStart() {
     if (!net || net.role !== "host" || net.lobby.length < MIN_PLAYERS) return;
     net.started = true;
-    const players = net.lobby.map(({ name, character, piece }) => ({ name, character, piece }));
-    net.conns.forEach(c => {
-        if (c.open) c.send({ t: "start", players, you: net.lobby.findIndex(p => p.id === c.peer) });
-    });
-    startGame(net.lobby.map(p => ({ ...p, type: "human" })), "online");
+    const first = generateBoard();
+    broadcast({ t: "start", players: publicPlayers(net.lobby), board: first });
+    startGame(net.lobby.map(p => ({ ...p, type: "human" })), "online", first);
 }
 
 // ---------- Joining ----------
@@ -1110,74 +1337,162 @@ async function joinRoom() {
     const code = $("join-code").value.toUpperCase().replace(/[^A-Z0-9]/g, "");
     if (code.length !== 5) return setStatus("online-status", "Type the 5-letter room code.", true);
     setStatus("online-status", "Joining room " + code + "…");
-    try { await loadPeerLib(); }
+    try { await loadRelayLib(); }
     catch { return setStatus("online-status", "Online play couldn't load. Check your internet.", true); }
 
     leaveOnline();
-    const peer = new Peer(peerOptions());
-    const mine = { role: "guest", peer, code, conn: null, mySlot: -1, started: false, lobby: [],
-                   queue: Promise.resolve() };
+    const base = roomTopic(code);
+    const mine = { role: "guest", code, base, id: "p" + randomId(), relay: null, mySlot: -1, started: false,
+                   lobby: [], queue: Promise.resolve(), seq: 0, lastHost: Date.now(), lastSync: 0 };
     net = mine;
 
     const fail = text => {
         if (net !== mine) return;
         const wasPlaying = mine.started;
         leaveOnline();
-        if (wasPlaying) { session++; $("game").hidden = true; }
+        if (wasPlaying) { session++; clearTimeout(botTimer); $("game").hidden = true; $("confetti").innerHTML = ""; }
         showMenu("online");
         setStatus("online-status", text, true);
     };
-    const timeout = setTimeout(() => { if (mine.mySlot === -1) fail("Couldn't join that room. Check the code and try again."); }, 15000);
+    mine.fail = fail;
 
-    peer.on("open", () => {
-        if (net !== mine) return;
-        const conn = peer.connect(ROOM_PREFIX + code, { reliable: true });
-        mine.conn = conn;
-        conn.on("open", () => conn.send({ t: "join", profile: myProfile() }));
-        conn.on("data", msg => { if (net === mine) guestHandle(msg, fail, timeout); });
-        conn.on("close", () => fail(mine.started ? "The host left, so the game ended." : "The room was closed."));
-    });
-    peer.on("error", err => { clearTimeout(timeout); fail(peerErrorText(err)); });
+    let link;
+    try {
+        link = await openRelay(relayForCode(code), {
+            will: { topic: base + "/up", data: { t: "bye", id: mine.id } },
+            onMessage: msg => { if (net === mine) guestHandle(msg); },
+            onBack: () => { if (net === mine) guestSend({ t: mine.mySlot === -1 ? "join" : "sync", profile: myProfile() }); }
+        });
+    } catch { return fail(OFFLINE_TEXT); }
+    if (net !== mine) return link.close();
+    mine.relay = link;
+    link.subscribe(base + "/down");
+    link.subscribe(base + "/to/" + mine.id);
+
+    // Knock until the host answers
+    let tries = 0;
+    const knock = () => {
+        if (net !== mine || mine.mySlot !== -1) return;
+        if (tries++ >= 6) return fail("Room not found. Check the code and try again.");
+        guestSend({ t: "join", profile: myProfile() });
+        mine.knock = setTimeout(knock, 2000);
+    };
+    knock();
+
+    // Watchdog: give up if the host has been unreachable for a while
+    mine.heartbeat = setInterval(() => {
+        if (net !== mine) return clearInterval(mine.heartbeat);
+        if (mine.mySlot !== -1 && Date.now() - mine.lastHost > HOST_GONE_MS) {
+            fail(mine.started ? "Lost connection to the host, so the game ended." : "Lost connection to the room.");
+        }
+    }, 5000);
 }
 
-function guestHandle(msg, fail, timeout) {
-    if (!msg || typeof msg !== "object") return;
+function guestSend(msg) {
+    if (!net || net.role !== "guest" || !net.relay) return false;
+    return net.relay.publish(net.base + "/up", { ...msg, id: net.id });
+}
+
+function askForSync() {
+    if (Date.now() - net.lastSync < 3000) return;
+    net.lastSync = Date.now();
+    guestSend({ t: "sync" });
+}
+
+// Replace our copy of the game with the host's
+function applyState(msg) {
+    if (!Array.isArray(msg.players)) return;
+    net.seq = msg.n;
+    net.mySlot = msg.players.findIndex(p => p.id === net.id);
+    if (!net.started) {
+        net.started = true;
+        startGame(msg.players.map(p => ({ ...p, type: "human" })), "online", msg.board);
+    }
+    session++;                              // cancel any animation in progress
+    if (msg.board && JSON.stringify(msg.board) !== JSON.stringify(board)) setBoard(msg.board);
+    msg.players.forEach((p, i) => {
+        if (!game.players[i]) return;
+        game.players[i].position = p.position;
+        game.players[i].left = !!p.left;
+        game.players[i].skip = !!p.skip;
+    });
+    game.current = msg.current;
+    game.over = !!msg.over;
+    game.busy = false;
+    game.waitingForHost = false;
+    document.querySelectorAll(".token").forEach(t => t.classList.remove("hop", "slide"));
+    buildPlayerCards();
+    startTurn();
+    if (game.over) {
+        const winner = game.players.findIndex(p => p.position === 100);
+        if (winner !== -1) updateBanner(winner);
+    }
+}
+
+function guestHandle(msg) {
+    net.lastHost = Date.now();
+    const queue = fn => { net.queue = net.queue.then(fn).catch(() => {}); };
     switch (msg.t) {
         case "ping":
-            net.conn.send({ t: "pong" });
+            guestSend({ t: "pong" });
+            if (net.started && msg.n > net.seq) askForSync();      // we missed a move
+            break;
+        case "hostlost":
+            if (net.started) setMessage("The host's connection dropped. Waiting for them to come back…");
+            else setStatus("lobby-status", "The host's connection dropped. Waiting…");
             break;
         case "bye":
-            fail(net.started ? "The host left, so the game ended." : "The room was closed.");
+            net.fail(net.started ? "The host left, so the game ended." : "The room was closed.");
             break;
-        case "lobby":
-            clearTimeout(timeout);
+        case "lobby": {
+            if (net.started || !Array.isArray(msg.players)) break;
+            const slot = msg.players.findIndex(p => p.id === net.id);
+            if (slot === -1) { if (net.mySlot !== -1) net.mySlot = -1, guestSend({ t: "join", profile: myProfile() }); break; }
+            clearTimeout(net.knock);
             net.lobby = msg.players;
-            net.mySlot = msg.you;
-            if (!net.started) { setStatus("online-status", ""); showMenu("lobby"); renderLobby(); }
+            net.mySlot = slot;
+            setStatus("online-status", "");
+            showMenu("lobby");
+            renderLobby();
             break;
-        case "start":
+        }
+        case "start": {
+            if (net.started || !Array.isArray(msg.players)) break;
+            const slot = msg.players.findIndex(p => p.id === net.id);
+            if (slot === -1) break;
+            clearTimeout(net.knock);
             net.started = true;
-            net.mySlot = msg.you;
+            net.mySlot = slot;
+            net.seq = 0;
             net.queue = Promise.resolve();
-            startGame(msg.players.map(p => ({ ...p, type: "human" })), "online");
+            closePicker();
+            startGame(msg.players.map(p => ({ ...p, type: "human" })), "online", msg.board);
             break;
+        }
         // Game events are queued so they always play in order
         case "move":
-            net.queue = net.queue.then(() => playMove(msg.move));
+            if (!net.started || msg.n <= net.seq) break;           // old or repeated
+            if (msg.n !== net.seq + 1) { askForSync(); break; }    // gap: get the full picture instead
+            net.seq = msg.n;
+            queue(() => playMove(msg.move));
             break;
         case "turn":
-            net.queue = net.queue.then(() => { game.current = msg.current; startTurn(); });
+            if (net.started) queue(() => { game.current = msg.current; startTurn(); });
             break;
         case "left":
-            net.queue = net.queue.then(() => markLeft(msg.index));
+            if (net.started) queue(() => markLeft(msg.index));
+            break;
+        case "state":
+            queue(() => applyState(msg));
             break;
         case "restart":
+            if (!net.started) break;
             net.queue = Promise.resolve();
-            resetGame();
+            net.seq = msg.n ?? net.seq;
+            resetGame(msg.board);
             break;
         case "error":
-            clearTimeout(timeout);
-            fail(msg.msg || "Couldn't join that room.");
+            net.fail(msg.msg || "Couldn't join that room.");
             break;
     }
 }
@@ -1187,19 +1502,19 @@ function leaveOnline() {
     const old = net;
     net = null;
     clearInterval(old.heartbeat);
+    clearTimeout(old.knock);
     sayBye(old);
     // give the goodbye a moment to send before closing
-    setTimeout(() => { try { old.peer.destroy(); } catch { /* already closed */ } }, 200);
+    setTimeout(() => old.relay?.close(), 250);
 }
 
-function sayBye(session) {
-    try {
-        if (session.role === "host") session.conns.forEach(c => { if (c.open) c.send({ t: "bye" }); });
-        else if (session.conn?.open) session.conn.send({ t: "bye" });
-    } catch { /* connection already gone */ }
+function sayBye(s) {
+    if (!s.relay) return;
+    if (s.role === "host") s.relay.publish(s.base + "/down", { t: "bye" });
+    else s.relay.publish(s.base + "/up", { t: "bye", id: s.id });
 }
 // Closing the tab or app: tell the others straight away
-window.addEventListener("pagehide", () => { if (net) sayBye(net); });
+window.addEventListener("pagehide", e => { if (net && !e.persisted) sayBye(net); });
 
 // ---------- Lobby ----------
 function renderLobby() {
@@ -1219,7 +1534,7 @@ function renderLobby() {
             Object.assign(profile, patch);
             saveProfile();
             if (host) { Object.assign(net.lobby[0], patch); broadcastLobby(); }
-            else net.conn.send({ t: "profile", profile: myProfile() });
+            else guestSend({ t: "profile", profile: myProfile() });
         };
         list.appendChild(slotRow({
             label: "Player " + (i + 1),
@@ -1279,7 +1594,7 @@ document.querySelectorAll(".mode-btn").forEach(btn => btn.addEventListener("clic
         renderOnlineProfile();
         setStatus("online-status", "");
         showMenu("online");
-        loadPeerLib().catch(() => {});
+        loadRelayLib().catch(() => {});
     } else {
         setup.mode = mode;
         renderSetup();
@@ -1292,11 +1607,6 @@ document.querySelectorAll("[data-back]").forEach(btn =>
 document.querySelectorAll("#count-picker button").forEach(btn => btn.addEventListener("click", () => {
     setup.count = +btn.dataset.n;
     dedupeSlots();
-    saveSetup();
-    renderSetup();
-}));
-document.querySelectorAll("#difficulty-picker button").forEach(btn => btn.addEventListener("click", () => {
-    setup.difficulty = btn.dataset.d;
     saveSetup();
     renderSetup();
 }));
@@ -1330,7 +1640,7 @@ createBoard();
         $("join-code").value = invite[1].toUpperCase();
         showMenu("online");
         setStatus("online-status", "Pick your character, then tap Join.");
-        loadPeerLib().catch(() => {});
+        loadRelayLib().catch(() => {});
     } else {
         showMenu("mode");
     }
