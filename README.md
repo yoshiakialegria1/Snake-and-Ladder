@@ -29,3 +29,11 @@ The relays are public services with no uptime guarantee. To use your own, open t
 Sound effects (dice, steps, ladders, snakes, event squares, your turn, winning) are generated in the browser with the Web Audio API, so there are no audio files. The 🔊 button in the top-right corner turns them off and on, and the choice is remembered.
 
 Online games have a chat box under the dice, with quick reaction buttons. Messages are limited to 120 characters and go through the same public relay as the game, so don't share anything private in it.
+
+## Funny effects
+
+Landing on a ladder, snake or event square makes the piece act it out (cheering, panicking, slipping on the banana, dozing off…) while emojis burst out of the square. Snakes and bananas also shake the board. Players who ask their device for reduced motion get the pop-up without the burst and the shake.
+
+## Away players (online)
+
+If a player doesn't roll within one minute of their turn starting, a bot takes over and rolls for them (the Roll button counts down the last 15 seconds). Their card shows 🤖 Bot, and their Roll button turns into **I'm back!** — tapping it gives them control again.

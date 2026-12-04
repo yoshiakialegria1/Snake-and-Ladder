@@ -404,6 +404,7 @@ function placeTokens() {
 
 function playerTag(p, i) {
     if (p.left) return "Left";
+    if (p.auto) return i === net?.mySlot ? "You · 🤖 Bot" : "🤖 Bot";
     if (p.type === "bot") return "Bot";
     if (game.mode === "online") return i === net?.mySlot ? "You" : "";
     return "";
@@ -416,7 +417,7 @@ function buildPlayerCards() {
         const ch = getCharacter(p.character);
         const tag = playerTag(p, i);
         const card = document.createElement("div");
-        card.className = "player-card" + (p.left ? " left" : "");
+        card.className = "player-card" + (p.left ? " left" : "") + (p.auto ? " auto" : "");
         card.id = "card-" + i;
         card.style.setProperty("--c", ch.color);
         card.innerHTML = `
@@ -451,7 +452,7 @@ function setMessage(text) {
 function isMyTurn() {
     const p = game.players[game.current];
     if (!p || game.over || p.left) return false;
-    if (game.mode === "online") return game.current === net?.mySlot;
+    if (game.mode === "online") return game.current === net?.mySlot && !p.auto;
     return p.type === "human";
 }
 
@@ -469,7 +470,7 @@ function updateBanner(winnerIndex) {
         small = "🏆 Winner!";
         big = p.name === "You" ? "You win!" : `${esc(p.name)} wins!`;
     } else if (game.mode === "online") {
-        small = isMyTurn() ? "It's YOUR turn!" : "Waiting for";
+        small = isMyTurn() ? "It's YOUR turn!" : p.auto ? "🤖 Bot is playing for" : "Waiting for";
         big = esc(p.name);
     } else if (p.type === "bot") {
         small = "Bot's turn";
@@ -514,6 +515,7 @@ const POP_READ_MS = 1100;      // long enough to read a consequence pop-up
 
 function popConsequence(type, player, detail) {
     const c = CONSEQUENCES[type];
+    if (type !== "swap" || detail) funFx(type, game.players.indexOf(player));
     showPop({ face: c.face, color: c.color, kind: c.kind, small: esc(player.name), big: c.big(detail), ms: 1700 });
     if (type !== "swap" || detail) sound.play(type);
 }
@@ -525,7 +527,19 @@ function hideBanner() {
 
 function updateControls() {
     const canRoll = isMyTurn() && !game.busy && !game.waitingForHost;
-    $("roll-button").disabled = !canRoll;
+    const btn = $("roll-button");
+    // Online: a player who was away has a bot rolling for them until they say they're back
+    const away = game.mode === "online" && !game.over && !!game.players[net?.mySlot]?.auto;
+    let label = "🎲 Roll Dice";
+    if (away) {
+        label = "🙋 I'm back!";
+    } else if (canRoll && game.mode === "online") {
+        const left = Math.ceil((AFK_MS - (Date.now() - turnStart)) / 1000);
+        if (left <= AFK_WARN_S) label = `🎲 Roll Dice (${Math.max(left, 0)})`;
+    }
+    btn.disabled = !canRoll && !away;
+    btn.classList.toggle("back", away);
+    if (btn.textContent !== label) btn.textContent = label;
     // Only the host can restart an online game
     $("restart-button").hidden = game.mode === "online" && net?.role !== "host";
 }
@@ -780,7 +794,7 @@ async function resolveSwap(move, player, stale) {
     if (online && net.role === "guest") {
         const n = move.n, session0 = net;
         const settled = () => stale() || net !== session0 || net.picks[n] !== undefined;
-        if (mine && cands.length) {
+        if (mine && cands.length && !player.auto) {
             choosePlayer(cands, title, settled).then(async k => {
                 // keep telling the host until it confirms
                 while (k != null && !settled()) { guestSend({ t: "pick", n, other: k }); await sleep(2000); }
@@ -803,7 +817,7 @@ async function resolveSwap(move, player, stale) {
     let pick = null;
     if (!cands.length) {
         pick = null;
-    } else if (player.type === "bot") {
+    } else if (player.type === "bot" || player.auto) {
         await sleep(500);
         pick = best();
     } else if (mine) {
@@ -859,6 +873,7 @@ async function playEvent(move, player) {
             }
             const other = game.players[ev.other];
             popConsequence("swap", player, other?.name);
+            if (other) funFx("swap", ev.other);
             if (!other) { await sleep(POP_READ_MS); return `🔄 ${name} found a swap square, but there was nobody to swap with.`; }
             setMessage(`🔄 ${name} swaps places with ${other.name}!`);
             await sleep(450);
@@ -884,6 +899,7 @@ function doRoll() {
 }
 
 function onRollClick() {
+    if (game.mode === "online" && game.players[net?.mySlot]?.auto) return takeBack();
     if (!isMyTurn() || game.busy || game.waitingForHost) return;
     if (game.mode === "online" && net.role === "guest") {
         game.waitingForHost = true;
@@ -905,6 +921,8 @@ function onRollClick() {
 
 function startTurn() {
     clearTimeout(botTimer);
+    clearTimeout(afkTimer);
+    turnStart = Date.now();
     updateBoard();
     updateBanner();
     updateControls();
@@ -918,6 +936,105 @@ function startTurn() {
     if (game.mode === "solo" && p.type === "bot") {
         const mySession = session;
         botTimer = setTimeout(() => { if (mySession === session) doRoll(); }, 1100);
+    }
+    if (game.mode === "online" && net?.role === "host" && !p.left) {
+        const mySession = session, mine = net, idx = game.current;
+        const ok = () => mySession === session && net === mine && game.current === idx && !game.busy && !game.over;
+        if (p.auto) {
+            // a bot is playing for this player
+            botTimer = setTimeout(() => { if (ok()) doRoll(); }, 1400);
+        } else {
+            // nobody rolled for a whole minute: a bot takes over
+            afkTimer = setTimeout(() => {
+                if (!ok()) return;
+                setAuto(idx, true);
+                doRoll();
+            }, AFK_MS);
+        }
+    }
+}
+
+// ---------- Away players (online) ----------
+// A player who doesn't roll within a minute is played by a bot until they come back.
+const AFK_MS = 60000;
+const AFK_WARN_S = 15;         // show a countdown on the Roll button for the last seconds
+let afkTimer = null;
+let turnStart = Date.now();
+
+// Host: switch the bot on or off for a player and tell everyone
+function setAuto(idx, on) {
+    const p = game.players[idx];
+    if (!p || !!p.auto === on) return;
+    broadcast({ t: "auto", index: idx, on });
+    applyAuto(idx, on);
+}
+// Everyone: show the change
+function applyAuto(idx, on) {
+    const p = game.players[idx];
+    if (!p) return;
+    p.auto = on;
+    buildPlayerCards();
+    updateBoard();
+    const me = idx === net?.mySlot;
+    setMessage(on
+        ? (me ? "🤖 You were away, so a bot is rolling for you. Tap “I'm back!” to play again." : `🤖 ${p.name} is away, so a bot is playing for them.`)
+        : (me ? "Welcome back! You're in control again." : `${p.name} is back!`));
+    if (on) sound.play("skip");
+    if (!on && idx === game.current && !game.busy && !game.over) startTurn();
+    else updateControls();
+}
+// The away player wants to play again
+function takeBack() {
+    if (!net) return;
+    if (net.role === "host") setAuto(net.mySlot, false);
+    else guestSend({ t: "back" });
+}
+
+// ---------- Funny effects on the board ----------
+const FX = {
+    ladder: { bits: ["✨", "⭐", "🌟", "🙌"], shake: false },
+    snake:  { bits: ["😱", "💀", "🐍", "😵"], shake: true },
+    boost:  { bits: ["🔥", "💨", "🚀", "✨"], shake: false },
+    trap:   { bits: ["🍌", "💫", "🤪", "😵‍💫"], shake: true },
+    extra:  { bits: ["🎲", "🍀", "😎", "✨"], shake: false },
+    skip:   { bits: ["💤", "😴", "💤", "🛌"], shake: false },
+    swap:   { bits: ["🌀", "✨", "🔄", "😲"], shake: false }
+};
+function funFx(type, index) {
+    const fx = FX[type], p = game.players[index], token = $("token-" + index);
+    if (!fx || !p || !token) return;
+    // the piece itself does something silly
+    const cls = "fx-" + type;
+    token.classList.remove(...Object.keys(FX).map(k => "fx-" + k));
+    void token.offsetWidth;
+    token.classList.add(cls);
+    setTimeout(() => token.classList.remove(cls), 1500);
+
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    if (fx.shake) {
+        const wrap = document.querySelector(".board-wrap");
+        wrap.classList.remove("quake");
+        void wrap.offsetWidth;
+        wrap.classList.add("quake");
+        setTimeout(() => wrap.classList.remove("quake"), 500);
+    }
+    // emojis burst out of the square
+    const layer = $("fx"), { x, y } = cellCenter(p.position);
+    const count = 9;
+    for (let k = 0; k < count; k++) {
+        const bit = document.createElement("span");
+        bit.className = "fx-bit" + (type === "skip" ? " float" : "");
+        bit.textContent = fx.bits[k % fx.bits.length];
+        const angle = (k / count) * Math.PI * 2 + Math.random() * .6;
+        const far = 60 + Math.random() * 70;
+        bit.style.left = x + "%";
+        bit.style.top = y + "%";
+        bit.style.setProperty("--dx", (Math.cos(angle) * far).toFixed(0) + "%");
+        bit.style.setProperty("--dy", (Math.sin(angle) * far - 40).toFixed(0) + "%");
+        bit.style.setProperty("--r", (Math.random() * 360 - 180).toFixed(0) + "deg");
+        bit.style.animationDelay = (k * 35) + "ms";
+        layer.appendChild(bit);
+        setTimeout(() => bit.remove(), 1500 + k * 35);
     }
 }
 
@@ -944,6 +1061,7 @@ function resetGame(nextBoard) {
     $("dice-result").textContent = "Dice: 0";
     $("confetti").innerHTML = "";
     document.querySelectorAll(".token").forEach(t => t.classList.remove("hop", "slide"));
+    $("fx").innerHTML = "";
     setMessage("New map! Roll the dice to begin.");
     startTurn();
 }
@@ -1485,8 +1603,8 @@ function stateMessage() {
     return {
         t: "state", n: net.seq, current: game.current, over: game.over,
         board,
-        players: game.players.map(({ id, name, character, piece, position, left, skip }) =>
-            ({ id, name, character, piece, position, left, skip }))
+        players: game.players.map(({ id, name, character, piece, position, left, skip, auto }) =>
+            ({ id, name, character, piece, position, left, skip, auto: !!auto }))
     };
 }
 
@@ -1557,9 +1675,15 @@ function hostHandle(msg) {
             chatAdd(idx, text);
             break;
         }
+        case "back": {
+            if (!net.started) break;
+            setAuto(game.players.findIndex(p => p.id === id), false);
+            break;
+        }
         case "roll": {
             if (!net.started) break;
             const idx = game.players.findIndex(p => p.id === id);
+            if (game.players[idx]?.auto) break;                    // they have to say they're back first
             if (idx === game.current && !game.busy && !game.over && msg.n === net.seq) doRoll();
             break;
         }
@@ -1696,6 +1820,7 @@ function applyState(msg) {
         game.players[i].position = p.position;
         game.players[i].left = !!p.left;
         game.players[i].skip = !!p.skip;
+        game.players[i].auto = !!p.auto;
     });
     game.current = msg.current;
     game.over = !!msg.over;
@@ -1770,6 +1895,9 @@ function guestHandle(msg) {
             break;
         case "turn":
             if (net.started) queue(() => { game.current = msg.current; startTurn(); });
+            break;
+        case "auto":
+            if (net.started) queue(() => applyAuto(msg.index, !!msg.on));
             break;
         case "left":
             if (net.started) queue(() => markLeft(msg.index));
@@ -2027,6 +2155,8 @@ $("chat-toast").addEventListener("click", () => {
     $("chat").scrollIntoView({ behavior: "smooth", block: "center" });
 });
 $("sound-toggle").addEventListener("click", sound.toggle);
+// keeps the "roll soon" countdown on the Roll button ticking
+setInterval(() => { if (game.mode === "online" && net?.started && !$("game").hidden) updateControls(); }, 1000);
 sound.paint();
 // A soft click for every button
 document.addEventListener("click", e => {
