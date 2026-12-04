@@ -10,7 +10,7 @@ A cartoon Snakes & Ladders game that runs in the browser (plain HTML, CSS and Ja
 
 Every game is played on a new, randomly generated map: different snakes, ladders, colours and event squares.
 
-Event squares (when you land on one with a dice roll): 🚀 jump ahead, 🍌 slip back, 🎲 roll again, 💤 miss a turn, 🔄 swap places with another player.
+Event squares (when you land on one with a dice roll): 🚀 jump ahead, 🍌 slip back, 🎲 roll again, 💤 miss a turn, 🔄 swap places with a player you choose.
 
 Each player picks a **character** (their face and colour) and a **piece** (what moves on the board).
 

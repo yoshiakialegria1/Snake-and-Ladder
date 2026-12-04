@@ -114,7 +114,9 @@ function cellCenter(n) {
 // ---------- Generate Board ----------
 function createBoard() {
     const boardEl = $("game-board");
+    const marks = $("board-marks");
     boardEl.innerHTML = "";
+    marks.innerHTML = "";
     document.body.dataset.theme = THEMES[board.theme] || THEMES[0];
 
     for (let i = 1; i <= 100; i++) {
@@ -141,7 +143,9 @@ function createBoard() {
                 const badge = document.createElement("span");
                 badge.className = "ev";
                 badge.textContent = info.icon + info.label(ev);
-                cell.appendChild(badge);
+                badge.style.left = (col * 10) + "%";
+                badge.style.top = ((9 - row) * 10) + "%";
+                marks.appendChild(badge);
             }
         }
 
@@ -233,7 +237,7 @@ function drawLadder(svg, from, to) {
     const dx = b.x - a.x, dy = b.y - a.y;
     const len = Math.hypot(dx, dy);
     const ux = dx / len, uy = dy / len;      // along ladder
-    const px = -uy * 2, py = ux * 2;         // half-width, perpendicular
+    const px = -uy * 1.25, py = ux * 1.25;   // half-width, perpendicular
 
     const g = el("g", {}, svg);
     // extend ends a little past the centres
@@ -241,7 +245,7 @@ function drawLadder(svg, from, to) {
     const bx = b.x + ux * 2.5, by = b.y + uy * 2.5;
 
     const rungs = [];
-    const count = Math.max(2, Math.floor(len / 3.6));
+    const count = Math.max(2, Math.floor(len / 3));
     for (let i = 1; i <= count; i++) {
         const t = i / (count + 1);
         const cx = ax + (bx - ax) * t, cy = ay + (by - ay) * t;
@@ -250,15 +254,15 @@ function drawLadder(svg, from, to) {
     const rails = `M${ax + px} ${ay + py}L${bx + px} ${by + py}M${ax - px} ${ay - py}L${bx - px} ${by - py}`;
 
     // shadow
-    el("path", { d: rails + rungs.join(""), stroke: "rgba(0,0,0,.25)", "stroke-width": 1.6,
+    el("path", { d: rails + rungs.join(""), stroke: "rgba(0,0,0,.2)", "stroke-width": 1.05,
                  "stroke-linecap": "round", fill: "none", transform: "translate(.6 .9)" }, g);
     // outline
-    el("path", { d: rails + rungs.join(""), stroke: "#2b2140", "stroke-width": 1.6,
+    el("path", { d: rails + rungs.join(""), stroke: "#2b2140", "stroke-width": 1.05,
                  "stroke-linecap": "round", fill: "none" }, g);
     // wood
-    el("path", { d: rungs.join(""), stroke: "#f2b45a", "stroke-width": .8,
+    el("path", { d: rungs.join(""), stroke: "#f2b45a", "stroke-width": .5,
                  "stroke-linecap": "round", fill: "none" }, g);
-    el("path", { d: rails, stroke: "#d98b2b", "stroke-width": .8,
+    el("path", { d: rails, stroke: "#d98b2b", "stroke-width": .5,
                  "stroke-linecap": "round", fill: "none" }, g);
 }
 
@@ -268,7 +272,7 @@ function drawSnake(svg, head, tail, colors) {
     const len = Math.hypot(dx, dy);
     const nx = -dy / len, ny = dx / len;
     const waves = Math.max(1, Math.round(len / 18));
-    const amp = Math.min(4, len / 8);
+    const amp = Math.min(2.6, len / 10);
 
     // body points along a sine wave
     const pts = [];
@@ -282,7 +286,7 @@ function drawSnake(svg, head, tail, colors) {
     const g = el("g", {}, svg);
 
     // Body: one tapered outline shape (wide at the head, thin at the tail)
-    const radius = i => 2.1 - (i / N) * 1.5;
+    const radius = i => 1.3 - (i / N) * .9;
     const left = [], right = [];
     pts.forEach(([x, y], i) => {
         const [ax, ay] = pts[Math.max(0, i - 1)];
@@ -293,9 +297,9 @@ function drawSnake(svg, head, tail, colors) {
         right.push(`${(x - ox).toFixed(2)} ${(y - oy).toFixed(2)}`);
     });
     const body = `M${left.join("L")}L${right.reverse().join("L")}Z`;
-    el("path", { d: body, fill: "rgba(0,0,0,.22)", stroke: "rgba(0,0,0,.22)", "stroke-width": .9,
+    el("path", { d: body, fill: "rgba(0,0,0,.22)", stroke: "rgba(0,0,0,.2)", "stroke-width": .6,
                  "stroke-linejoin": "round", transform: "translate(.6 .9)" }, g);
-    el("path", { d: body, fill: colors[1], stroke: "#2b2140", "stroke-width": .9,
+    el("path", { d: body, fill: colors[1], stroke: "#2b2140", "stroke-width": .6,
                  "stroke-linejoin": "round" }, g);
     // lighter spots
     let spots = "";
@@ -311,7 +315,7 @@ function drawSnake(svg, head, tail, colors) {
     const [hx, hy] = pts[0];
     const [nx2, ny2] = pts[2];
     const ang = Math.atan2(hy - ny2, hx - nx2) * 180 / Math.PI;
-    const hg = el("g", { transform: `translate(${hx} ${hy}) rotate(${ang})` }, g);
+    const hg = el("g", { transform: `translate(${hx} ${hy}) rotate(${ang}) scale(.68)` }, g);
 
     el("path", { d: "M2.6 0 l1.6 0 l.7 -.6 M4.2 0 l.7 .6", stroke: "#e0263a", "stroke-width": .4,
                  "stroke-linecap": "round", fill: "none" }, hg);           // tongue
@@ -474,19 +478,45 @@ function updateBanner(winnerIndex) {
         small = p.name === "You" ? "It's" : "Your turn!";
         big = p.name === "You" ? "Your turn!" : esc(p.name);
     }
-    pop.style.setProperty("--c", ch.color);
-    pop.classList.toggle("mine", !won && isMyTurn());
-    pop.classList.toggle("win", won);
-    pop.innerHTML = `<span class="tb-face">${ch.emoji}</span>
+    // the winner stays up until the next game; turn pop-ups fade by themselves
+    showPop({
+        face: ch.emoji, color: ch.color, small, big,
+        kind: won ? "win" : isMyTurn() ? "mine" : "",
+        ms: won ? 0 : p.type === "bot" ? 1000 : 1500
+    });
+}
+
+// Show the pop-up in the middle of the board. ms = 0 keeps it up.
+function showPop({ face, color, small, big, kind, ms }) {
+    const pop = $("turn-banner");
+    pop.style.setProperty("--c", color);
+    pop.className = "turn-pop" + (kind ? " " + kind : "");
+    pop.innerHTML = `<span class="tb-face">${face}</span>
         <span class="tb-text"><small>${small}</small><b>${big}</b></span>`;
     clearTimeout(popTimer);
-    pop.classList.remove("show");
     void pop.offsetWidth;
     pop.classList.add("show");
-    // the winner stays up until the next game; turn pop-ups fade by themselves
-    if (!won) popTimer = setTimeout(() => pop.classList.remove("show"), p.type === "bot" ? 1000 : 1500);
+    if (ms) popTimer = setTimeout(() => pop.classList.remove("show"), ms);
+}
+
+// Pop-up for what a square does to the player who stopped on it
+const CONSEQUENCES = {
+    ladder: { face: "🪜", color: "#f2b45a", kind: "good", big: () => "Climb up!" },
+    snake:  { face: "🐍", color: "#3fb950", kind: "bad",  big: () => "Slide down!" },
+    boost:  { face: "🚀", color: "#a8e6ff", kind: "good", big: n => `Jump ahead ${n}!` },
+    trap:   { face: "🍌", color: "#ffe04a", kind: "bad",  big: n => `Slip back ${n}!` },
+    extra:  { face: "🎲", color: "#ffffff", kind: "good", big: () => "Roll again!" },
+    skip:   { face: "💤", color: "#b9c8ff", kind: "bad",  big: () => "Miss a turn!" },
+    swap:   { face: "🔄", color: "#c9b8ff", kind: "",     big: other => other ? `Swap with ${esc(other)}!` : "Nobody to swap with" }
+};
+const POP_READ_MS = 1100;      // long enough to read a consequence pop-up
+
+function popConsequence(type, player, detail) {
+    const c = CONSEQUENCES[type];
+    showPop({ face: c.face, color: c.color, kind: c.kind, small: esc(player.name), big: c.big(detail), ms: 1700 });
 }
 function hideBanner() {
+    if (!$("chooser").hidden) $("chooser").hidden = true;
     clearTimeout(popTimer);
     $("turn-banner").classList.remove("show");
 }
@@ -557,14 +587,14 @@ function computeMove(i, dice) {
                 move.event.n = ev.n;
                 move.end = ev.to;
             } else if (ev.type === "swap") {
-                // trade places with a random other player who is somewhere else
-                const others = game.players
-                    .map((p, k) => k)
-                    .filter(k => k !== i && !game.players[k].left && game.players[k].position !== target);
-                if (others.length) {
-                    const other = others[Math.floor(Math.random() * others.length)];
-                    move.event.other = other;
-                    move.end = game.players[other].position;
+                // trade places with another player who is somewhere else.
+                // With several to pick from, the player chooses after landing.
+                const others = swapCandidates(i, target);
+                if (others.length === 1) {
+                    move.event.other = others[0];
+                    move.end = game.players[others[0]].position;
+                } else if (others.length > 1) {
+                    move.event.choose = others;
                 }
             }
         }
@@ -637,10 +667,14 @@ async function playMove(move) {
         if (stale()) return;
         if (move.kind === "ladder") {
             setMessage(`${player.name} climbed a ladder! 🪜`);
+            popConsequence("ladder", player);
+            await sleep(450);
             await slide(move.i, move.end);
             message = `${player.name} climbed a ladder!`;
         } else if (move.kind === "snake") {
             setMessage(`${player.name} got bitten by a snake! 🐍`);
+            popConsequence("snake", player);
+            await sleep(450);
             await slide(move.i, move.end);
             message = `${player.name} got bitten by a snake!`;
         } else if (move.event) {
@@ -673,32 +707,156 @@ async function playMove(move) {
     startTurn();
 }
 
+function swapCandidates(i, square) {
+    return game.players
+        .map((p, k) => k)
+        .filter(k => k !== i && !game.players[k].left && game.players[k].position !== square);
+}
+
+const waitFor = async check => {
+    for (;;) {
+        const v = check();
+        if (v !== undefined) return v;
+        await sleep(100);
+    }
+};
+
+// Buttons in the middle of the board: pick a player. Resolves with the
+// player's index, or null if `cancelled()` becomes true first.
+function choosePlayer(candidates, title, cancelled) {
+    return new Promise(resolve => {
+        const box = $("chooser");
+        hideBanner();
+        box.innerHTML = `<div class="chooser-title">${title}</div>`;
+        let done = false;
+        const finish = value => {
+            if (done) return;
+            done = true;
+            clearInterval(watch);
+            box.hidden = true;
+            box.innerHTML = "";
+            resolve(value);
+        };
+        candidates.forEach(k => {
+            const p = game.players[k];
+            const ch = getCharacter(p.character);
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "chooser-btn";
+            btn.style.setProperty("--c", ch.color);
+            btn.innerHTML = `<span class="chooser-face">${ch.emoji}</span>
+                <span class="chooser-name">${esc(p.name)}<small>Square ${p.position}</small></span>`;
+            btn.addEventListener("click", () => finish(k));
+            box.appendChild(btn);
+        });
+        const watch = setInterval(() => { if (cancelled()) finish(null); }, 150);
+        box.hidden = false;
+        box.querySelector(".chooser-btn")?.focus({ preventScroll: true });
+        // make sure the choice is on screen
+        box.parentElement.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    });
+}
+function hideChooser() { $("chooser").hidden = true; }
+
+// Decide who a swap square swaps with. Bots take whoever is furthest ahead;
+// people choose. Online, the host collects the choice and tells everyone.
+const PICK_WAIT_MS = 25000;
+async function resolveSwap(move, player, stale) {
+    const here = player.position;
+    const cands = (move.event.choose || []).filter(k => {
+        const p = game.players[k];
+        return p && !p.left && p.position !== here;
+    });
+    const best = () => cands.slice().sort((a, b) => game.players[b].position - game.players[a].position)[0] ?? null;
+    const online = game.mode === "online";
+    const mine = online ? move.i === net.mySlot : player.type === "human";
+    const title = `🔄 ${esc(player.name)}, swap places with…`;
+
+    if (online && net.role === "guest") {
+        const n = move.n, session0 = net;
+        const settled = () => stale() || net !== session0 || net.picks[n] !== undefined;
+        if (mine && cands.length) {
+            choosePlayer(cands, title, settled).then(async k => {
+                // keep telling the host until it confirms
+                while (k != null && !settled()) { guestSend({ t: "pick", n, other: k }); await sleep(2000); }
+            });
+        } else if (cands.length) {
+            showPop({ face: "🔄", color: "#c9b8ff", kind: "", small: esc(player.name), big: "is choosing…", ms: 0 });
+        }
+        let waited = 0;
+        const pick = await waitFor(() => {
+            if (stale() || net !== session0) return null;
+            if (net.picks[n] !== undefined) return net.picks[n];
+            if ((waited += 100) % 6000 === 0) askForSync();      // in case the answer got lost
+            return undefined;
+        });
+        hideChooser();
+        return pick;
+    }
+
+    // This device decides (local game, or the online host)
+    let pick = null;
+    if (!cands.length) {
+        pick = null;
+    } else if (player.type === "bot") {
+        await sleep(500);
+        pick = best();
+    } else if (mine) {
+        pick = await choosePlayer(cands, title, stale);
+    } else {
+        // an online guest is choosing: wait for their answer, but not for ever
+        const n = move.n, until = Date.now() + PICK_WAIT_MS;
+        showPop({ face: "🔄", color: "#c9b8ff", kind: "", small: esc(player.name), big: "is choosing…", ms: 0 });
+        pick = await waitFor(() => {
+            if (stale()) return null;
+            if (net.picks[n] !== undefined) return net.picks[n];
+            if (Date.now() > until || player.left) return best();
+            return undefined;
+        });
+        if (!cands.includes(pick)) pick = best();
+    }
+    if (stale()) return null;
+    if (online) broadcast({ t: "picked", n: move.n, other: pick });
+    return pick;
+}
+
 // Act out an event square. Returns the message to show afterwards.
 async function playEvent(move, player) {
+    const mySession = session;
     const ev = move.event;
     const name = player.name;
     switch (ev.type) {
         case "boost":
             setMessage(`🚀 ${name} hit a rocket square!`);
-            await sleep(350);
+            popConsequence("boost", player, ev.n);
+            await sleep(450);
             await slide(move.i, move.end);
             return `🚀 ${name} zoomed ahead ${ev.n}!`;
         case "trap":
             setMessage(`🍌 ${name} slipped on a banana!`);
-            await sleep(350);
+            popConsequence("trap", player, ev.n);
+            await sleep(450);
             await slide(move.i, move.end);
             return `🍌 ${name} slipped back ${ev.n}.`;
         case "extra":
-            await sleep(450);
+            popConsequence("extra", player);
+            await sleep(POP_READ_MS);
             return `🎲 Lucky square! ${name} rolls again.`;
         case "skip":
-            await sleep(450);
+            popConsequence("skip", player);
+            await sleep(POP_READ_MS);
             return `💤 ${name} dozed off and will miss a turn.`;
         case "swap": {
+            if (ev.other == null && ev.choose) {
+                ev.other = await resolveSwap(move, player, () => mySession !== session);
+                if (mySession !== session) return "";
+                if (ev.other != null) move.end = game.players[ev.other].position;
+            }
             const other = game.players[ev.other];
-            if (!other) { await sleep(450); return `🔄 ${name} found a swap square, but there was nobody to swap with.`; }
+            popConsequence("swap", player, other?.name);
+            if (!other) { await sleep(POP_READ_MS); return `🔄 ${name} found a swap square, but there was nobody to swap with.`; }
             setMessage(`🔄 ${name} swaps places with ${other.name}!`);
-            await sleep(350);
+            await sleep(450);
             const mine = player.position;
             $("token-" + ev.other).classList.add("slide");
             other.position = mine;
@@ -1269,7 +1427,7 @@ async function createRoom() {
     catch { return setStatus("online-status", "Online play couldn't load. Check your internet.", true); }
 
     leaveOnline();
-    const mine = { role: "host", code: null, base: null, relay: null, mySlot: 0, started: false, seq: 0,
+    const mine = { role: "host", code: null, base: null, relay: null, mySlot: 0, started: false, seq: 0, picks: {},
                    lobby: [{ ...myProfile(), id: "host" }], seen: {} };
     net = mine;
 
@@ -1312,7 +1470,7 @@ async function createRoom() {
 
 function broadcast(msg) {
     if (!net || net.role !== "host") return;
-    if (msg.t === "move") msg.n = ++net.seq;
+    if (msg.t === "move") msg.n = msg.move.n = ++net.seq;
     net.relay.publish(net.base + "/down", msg);
 }
 function sendTo(id, msg) { net.relay.publish(net.base + "/to/" + id, msg); }
@@ -1374,6 +1532,13 @@ function hostHandle(msg) {
                 broadcastLobby();
             }
             break;
+        case "pick": {
+            // a guest chose who to swap with (only counts for the move in progress, on their turn)
+            if (!net.started || msg.n !== net.seq || typeof msg.other !== "number") break;
+            const idx = game.players.findIndex(p => p.id === id);
+            if (idx === game.current && game.busy && net.picks[msg.n] === undefined) net.picks[msg.n] = msg.other;
+            break;
+        }
         case "roll": {
             if (!net.started) break;
             const idx = game.players.findIndex(p => p.id === id);
@@ -1430,7 +1595,7 @@ async function joinRoom() {
     leaveOnline();
     const base = roomTopic(code);
     const mine = { role: "guest", code, base, id: "p" + randomId(), relay: null, mySlot: -1, started: false,
-                   lobby: [], queue: Promise.resolve(), seq: 0, lastHost: Date.now(), lastSync: 0 };
+                   lobby: [], queue: Promise.resolve(), seq: 0, picks: {}, lastHost: Date.now(), lastSync: 0 };
     net = mine;
 
     const fail = text => {
@@ -1576,7 +1741,11 @@ function guestHandle(msg) {
             if (!net.started || msg.n <= net.seq) break;           // old or repeated
             if (msg.n !== net.seq + 1) { askForSync(); break; }    // gap: get the full picture instead
             net.seq = msg.n;
+            msg.move.n = msg.n;
             queue(() => playMove(msg.move));
+            break;
+        case "picked":
+            if (net.started && typeof msg.n === "number") net.picks[msg.n] = msg.other ?? null;
             break;
         case "turn":
             if (net.started) queue(() => { game.current = msg.current; startTurn(); });
