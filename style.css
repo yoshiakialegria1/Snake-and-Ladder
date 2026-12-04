@@ -738,38 +738,49 @@ div.avatar { cursor: default; box-shadow: none; }
 
 /* ---------- Turn banner ---------- */
 .title-small { font-size: clamp(1.5rem, 4.5vw, 2.4rem); margin-bottom: 12px; }
-.turn-banner {
+.turn-pop {
     --c: #ccc;
-    display: inline-flex;
+    position: fixed;
+    left: 50%; top: 50%;
+    z-index: 30;
+    display: flex;
     align-items: center;
-    gap: 10px;
-    margin: 0 auto 16px;
-    padding: 6px 20px 6px 6px;
-    font-size: clamp(17px, 4.4vw, 24px);
-    font-weight: 700;
+    gap: 14px;
+    width: max-content;
+    max-width: min(92vw, 460px);
+    padding: 14px 26px 14px 14px;
     background: color-mix(in srgb, var(--c) 30%, #fff);
-    border: 4px solid var(--ink);
-    border-radius: 999px;
-    box-shadow: 0 5px 0 var(--ink);
+    border: 5px solid var(--ink);
+    border-radius: 28px;
+    box-shadow: 0 8px 0 var(--ink), 0 0 0 100vmax rgba(43, 33, 64, 0);
+    pointer-events: none;          /* never blocks the Roll button */
+    opacity: 0;
+    visibility: hidden;
+    transform: translate(-50%, -50%) scale(.6);
+    transition: opacity .25s ease, transform .25s ease, visibility 0s .25s;
 }
-.turn-banner.mine { background: var(--yellow); }
-.turn-banner.win  { background: #b8f2a0; }
+.turn-pop.show {
+    opacity: 1;
+    visibility: visible;
+    transform: translate(-50%, -50%) scale(1);
+    transition: opacity .2s ease, transform .3s cubic-bezier(.2, 1.6, .4, 1), visibility 0s;
+}
+.turn-pop.mine { background: var(--yellow); }
+.turn-pop.win  { background: #b8f2a0; box-shadow: 0 8px 0 var(--ink), 0 0 0 100vmax rgba(43, 33, 64, .35); }
 .tb-face {
     flex: none;
-    width: 1.9em; height: 1.9em;
+    width: 72px; height: 72px;
     display: grid; place-items: center;
-    font-size: 1.05em;
+    font-size: 42px;
     line-height: 1;
     background: var(--c);
-    border: 3px solid var(--ink);
+    border: 4px solid var(--ink);
     border-radius: 50%;
 }
-.turn-banner.bump { animation: bump .45s ease; }
-@keyframes bump {
-    0%   { transform: scale(.8) rotate(-3deg); }
-    60%  { transform: scale(1.1) rotate(2deg); }
-    100% { transform: scale(1) rotate(0); }
-}
+.tb-text { display: flex; flex-direction: column; text-align: left; line-height: 1.15; min-width: 0; }
+.tb-text small { font-size: clamp(15px, 4vw, 19px); font-weight: 600; }
+.tb-text small { white-space: nowrap; }
+.tb-text b { font-size: clamp(24px, 7vw, 36px); font-weight: 700; overflow-wrap: break-word; }
 
 /* ---------- Confetti ---------- */
 .confetti { position: fixed; inset: 0; pointer-events: none; z-index: 50; overflow: hidden; }
@@ -786,8 +797,6 @@ div.avatar { cursor: default; box-shadow: none; }
 
 /* ---------- Mobile ---------- */
 @media (max-width: 900px) {
-    /* keep "whose turn" visible while scrolling between board and dice */
-    .turn-banner { position: sticky; top: max(8px, env(safe-area-inset-top)); z-index: 20; }
     .panel { flex: 1 1 100%; max-width: 620px; }
     .player-info { display: grid; grid-template-columns: 1fr 1fr; }
     .card-piece { display: none; }
