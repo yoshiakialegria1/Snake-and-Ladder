@@ -478,6 +478,7 @@ function updateBanner(winnerIndex) {
         small = p.name === "You" ? "It's" : "Your turn!";
         big = p.name === "You" ? "Your turn!" : esc(p.name);
     }
+    if (!won && isMyTurn() && game.mode !== "local") sound.play("turn");
     // the winner stays up until the next game; turn pop-ups fade by themselves
     showPop({
         face: ch.emoji, color: ch.color, small, big,
@@ -514,6 +515,7 @@ const POP_READ_MS = 1100;      // long enough to read a consequence pop-up
 function popConsequence(type, player, detail) {
     const c = CONSEQUENCES[type];
     showPop({ face: c.face, color: c.color, kind: c.kind, small: esc(player.name), big: c.big(detail), ms: 1700 });
+    if (type !== "swap" || detail) sound.play(type);
 }
 function hideBanner() {
     if (!$("chooser").hidden) $("chooser").hidden = true;
@@ -613,6 +615,7 @@ async function animateDice(value) {
     diceEl.classList.remove("rolling");
     void diceEl.offsetWidth;
     diceEl.classList.add("rolling");
+    sound.play("dice");
     for (let k = 0; k < 6; k++) {
         diceEl.dataset.value = Math.floor(Math.random() * 6) + 1;
         await sleep(70);
@@ -630,6 +633,7 @@ async function walk(index, target) {
         token.classList.remove("hop");
         void token.offsetWidth;
         token.classList.add("hop");
+        sound.play("step");
         updateBoard();
         await sleep(240);
     }
@@ -695,6 +699,7 @@ async function playMove(move) {
         updateBanner(move.i);
         updateControls();
         celebrate(getCharacter(player.character).color);
+        sound.play("win");
         return;
     }
 
@@ -959,6 +964,7 @@ function startGame(playerList, mode, firstBoard) {
     $("game").hidden = false;
     createTokens();
     buildPlayerCards();
+    chatReset();
     resetGame(firstBoard);
     window.scrollTo(0, 0);
 }
@@ -1539,6 +1545,18 @@ function hostHandle(msg) {
             if (idx === game.current && game.busy && net.picks[msg.n] === undefined) net.picks[msg.n] = msg.other;
             break;
         }
+        case "chat": {
+            if (!net.started) break;
+            const idx = game.players.findIndex(p => p.id === id);
+            const text = cleanChat(msg.text);
+            const now = Date.now();
+            net.chatAt = net.chatAt || {};
+            if (idx === -1 || !text || now - (net.chatAt[id] || 0) < CHAT_GAP_MS - 200) break;
+            net.chatAt[id] = now;
+            broadcast({ t: "chat", from: idx, text });
+            chatAdd(idx, text);
+            break;
+        }
         case "roll": {
             if (!net.started) break;
             const idx = game.players.findIndex(p => p.id === id);
@@ -1744,6 +1762,9 @@ function guestHandle(msg) {
             msg.move.n = msg.n;
             queue(() => playMove(msg.move));
             break;
+        case "chat":
+            if (net.started && typeof msg.from === "number" && game.players[msg.from]) chatAdd(msg.from, cleanChat(msg.text));
+            break;
         case "picked":
             if (net.started && typeof msg.n === "number") net.picks[msg.n] = msg.other ?? null;
             break;
@@ -1854,6 +1875,163 @@ async function copyInvite() {
 // =====================================================================
 //  Wiring and startup
 // =====================================================================
+
+// ---------- Sound effects ----------
+// Everything is made with the Web Audio API, so there are no sound files to download.
+const sound = (() => {
+    let ctx = null;
+    let on = store.get("sound", true);
+    const AC = window.AudioContext || window.webkitAudioContext;
+
+    // Browsers only allow sound after the player has touched the page
+    function wake() {
+        if (!AC || !on) return null;
+        if (!ctx) { try { ctx = new AC(); } catch { return null; } }
+        if (ctx.state === "suspended") ctx.resume().catch(() => {});
+        return ctx;
+    }
+    function tone(freq, start, dur, { type = "sine", vol = .16, to } = {}) {
+        const t = ctx.currentTime + start;
+        const osc = ctx.createOscillator(), gain = ctx.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, t);
+        if (to) osc.frequency.exponentialRampToValueAtTime(to, t + dur);
+        gain.gain.setValueAtTime(0.0001, t);
+        gain.gain.exponentialRampToValueAtTime(vol, t + .012);
+        gain.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+        osc.connect(gain).connect(ctx.destination);
+        osc.start(t);
+        osc.stop(t + dur + .03);
+    }
+    function noise(start, dur, vol = .12) {
+        const t = ctx.currentTime + start;
+        const buf = ctx.createBuffer(1, Math.ceil(ctx.sampleRate * dur), ctx.sampleRate);
+        const data = buf.getChannelData(0);
+        for (let i = 0; i < data.length; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / data.length);
+        const src = ctx.createBufferSource(), gain = ctx.createGain(), filter = ctx.createBiquadFilter();
+        filter.type = "bandpass"; filter.frequency.value = 2400;
+        gain.gain.value = vol;
+        src.buffer = buf;
+        src.connect(filter).connect(gain).connect(ctx.destination);
+        src.start(t);
+    }
+    const notes = (list, step, opts) => list.forEach((f, i) => tone(f, i * step, step * 1.6, opts));
+
+    const effects = {
+        click:  () => tone(620, 0, .06, { type: "triangle", vol: .08 }),
+        dice:   () => { for (let i = 0; i < 6; i++) noise(i * .07, .05, .14); },
+        step:   () => tone(520, 0, .08, { type: "triangle", vol: .1, to: 760 }),
+        ladder: () => notes([392, 494, 587, 698, 784], .09, { type: "triangle" }),
+        snake:  () => { tone(700, 0, .7, { type: "sawtooth", vol: .09, to: 110 }); noise(0, .5, .04); },
+        boost:  () => tone(300, 0, .45, { type: "square", vol: .07, to: 1500 }),
+        trap:   () => { tone(520, 0, .3, { type: "sine", to: 150 }); tone(120, .3, .15, { type: "square", vol: .08 }); },
+        extra:  () => notes([660, 880, 1320], .08, { type: "triangle" }),
+        skip:   () => notes([440, 370, 294], .2, { type: "sine", vol: .12 }),
+        swap:   () => { tone(400, 0, .25, { to: 900 }); tone(900, .12, .25, { to: 400 }); },
+        turn:   () => notes([784, 1047], .11, { type: "sine", vol: .13 }),
+        chat:   () => notes([988, 1319], .07, { type: "sine", vol: .1 }),
+        win:    () => notes([523, 659, 784, 1047, 784, 1047, 1319], .13, { type: "triangle", vol: .18 })
+    };
+
+    function play(name) {
+        if (!wake() || !effects[name]) return;
+        try { effects[name](); } catch { /* sound is never worth breaking the game for */ }
+    }
+    function paint() {
+        const btn = $("sound-toggle");
+        btn.textContent = on ? "🔊" : "🔇";
+        btn.setAttribute("aria-pressed", String(on));
+        btn.title = on ? "Sound is on" : "Sound is off";
+    }
+    function toggle() {
+        on = !on;
+        store.set("sound", on);
+        paint();
+        if (on) play("click"); else ctx?.suspend?.();
+    }
+    document.addEventListener("pointerdown", wake, { passive: true });
+    return { play, toggle, paint };
+})();
+
+// ---------- Chat (online games) ----------
+const CHAT_MAX = 120;          // characters per message
+const CHAT_KEEP = 60;          // messages kept on screen
+const CHAT_GAP_MS = 700;       // a player can't send faster than this
+const cleanChat = s => String(s ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, CHAT_MAX);
+let chatToastTimer = null;
+let chatLastSent = 0;
+
+function chatReset() {
+    $("chat-log").innerHTML = '<p class="chat-empty">Say hi to the other players 👋</p>';
+    $("chat-input").value = "";
+    $("chat-toast").classList.remove("show");
+    $("chat").hidden = game.mode !== "online";
+}
+
+// Put a message on screen. from = player number, or -1 for a note from the game.
+function chatAdd(from, text) {
+    const log = $("chat-log");
+    log.querySelector(".chat-empty")?.remove();
+    const line = document.createElement("p");
+    const p = game.players[from];
+    const mine = net && from === net.mySlot;
+    if (p) {
+        const ch = getCharacter(p.character);
+        line.className = "chat-line" + (mine ? " mine" : "");
+        line.innerHTML = `<span class="chat-who" style="--c:${ch.color}">${ch.emoji} ${esc(mine ? "You" : p.name)}</span> ${esc(text)}`;
+    } else {
+        line.className = "chat-line note";
+        line.textContent = text;
+    }
+    log.appendChild(line);
+    while (log.children.length > CHAT_KEEP) log.firstChild.remove();
+    log.scrollTop = log.scrollHeight;
+
+    if (!p || mine) return;
+    sound.play("chat");
+    // On a phone the chat is below the board, so also show the message on the board for a moment
+    const box = log.getBoundingClientRect();
+    if (box.top < window.innerHeight && box.bottom > 0) return;
+    const toast = $("chat-toast");
+    toast.innerHTML = `<b>${getCharacter(p.character).emoji} ${esc(p.name)}:</b> ${esc(text)}`;
+    toast.classList.add("show");
+    clearTimeout(chatToastTimer);
+    chatToastTimer = setTimeout(() => toast.classList.remove("show"), 3500);
+}
+
+function chatSend(raw) {
+    const text = cleanChat(raw);
+    if (!text || !net || !net.started) return false;
+    if (Date.now() - chatLastSent < CHAT_GAP_MS) return false;
+    chatLastSent = Date.now();
+    if (net.role === "host") {
+        broadcast({ t: "chat", from: net.mySlot, text });
+        chatAdd(net.mySlot, text);
+    } else {
+        if (!guestSend({ t: "chat", text })) { chatAdd(-1, "Not connected. Message not sent."); return false; }
+    }
+    return true;
+}
+
+$("chat-form").addEventListener("submit", e => {
+    e.preventDefault();
+    const input = $("chat-input");
+    if (chatSend(input.value)) input.value = "";
+});
+$("chat-quick").addEventListener("click", e => {
+    const btn = e.target.closest("button");
+    if (btn) chatSend(btn.textContent);
+});
+$("chat-toast").addEventListener("click", () => {
+    $("chat-toast").classList.remove("show");
+    $("chat").scrollIntoView({ behavior: "smooth", block: "center" });
+});
+$("sound-toggle").addEventListener("click", sound.toggle);
+sound.paint();
+// A soft click for every button
+document.addEventListener("click", e => {
+    if (e.target.closest("button") && !e.target.closest("#roll-button, #sound-toggle")) sound.play("click");
+});
 
 $("roll-button").addEventListener("click", onRollClick);
 $("restart-button").addEventListener("click", onRestartClick);

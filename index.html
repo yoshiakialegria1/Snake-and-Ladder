@@ -21,6 +21,8 @@
 </head>
 <body>
 
+    <button type="button" id="sound-toggle" class="sound-toggle" aria-label="Sound on or off">🔊</button>
+
     <!-- Decorative background clouds -->
     <div class="cloud cloud-1"></div>
     <div class="cloud cloud-2"></div>
@@ -152,6 +154,8 @@
                     <!-- Whose turn: pops up in the middle of the board -->
                     <div id="turn-banner" class="turn-pop" role="status" aria-live="polite"></div>
                     <!-- Pick a player (for example, who to swap places with) -->
+                    <!-- A new chat message, shown on the board when the chat box is off screen -->
+                    <button type="button" id="chat-toast" class="chat-toast" aria-label="New chat message"></button>
                     <div id="chooser" class="chooser" role="dialog" aria-label="Choose a player" hidden></div>
                 </div>
             </div>
@@ -172,6 +176,21 @@
                 </div>
 
                 <p id="game-message" class="speech">Let's play!</p>
+
+                <!-- Chat (online games only) -->
+                <section id="chat" class="chat" aria-label="Chat" hidden>
+                    <h3>💬 Chat</h3>
+                    <div id="chat-log" class="chat-log" role="log" aria-live="polite"></div>
+                    <div id="chat-quick" class="chat-quick">
+                        <button type="button">👍</button><button type="button">😂</button><button type="button">😮</button>
+                        <button type="button">😢</button><button type="button">🎉</button><button type="button">GG!</button>
+                    </div>
+                    <form id="chat-form" class="chat-form" autocomplete="off">
+                        <input type="text" id="chat-input" class="text-input" maxlength="120"
+                               placeholder="Type a message…" aria-label="Chat message" enterkeyhint="send">
+                        <button type="submit" class="mini-btn">Send</button>
+                    </form>
+                </section>
 
                 <p class="legend">🚀 jump ahead · 🍌 slip back · 🎲 roll again · 💤 miss a turn · 🔄 swap places</p>
 

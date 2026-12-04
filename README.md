@@ -23,3 +23,9 @@ Open `index.html`, or deploy the folder to any static host such as Vercel (Frame
 Online games send their messages through a free public relay (MQTT over WebSocket, using the [Eclipse Paho](https://eclipse.dev/paho/) client bundled in `vendor/`), so no server of your own is needed and it works on any network. The player who creates the room is the host: their device rolls the dice and sends the result to everyone. If a player's connection drops, they catch up automatically when it returns. If the host leaves, the game ends.
 
 The relays are public services with no uptime guarantee. To use your own, open the game with `?relay=wss://your-host:port/path`.
+
+## Sound and chat
+
+Sound effects (dice, steps, ladders, snakes, event squares, your turn, winning) are generated in the browser with the Web Audio API, so there are no audio files. The 🔊 button in the top-right corner turns them off and on, and the choice is remembered.
+
+Online games have a chat box under the dice, with quick reaction buttons. Messages are limited to 120 characters and go through the same public relay as the game, so don't share anything private in it.
