@@ -404,6 +404,7 @@ function placeTokens() {
 
 function playerTag(p, i) {
     if (p.left) return "Left";
+    if (p.auto) return i === net?.mySlot ? "You · 🤖 Bot" : "🤖 Bot";
     if (p.type === "bot") return "Bot";
     if (game.mode === "online") return i === net?.mySlot ? "You" : "";
     return "";
@@ -416,7 +417,7 @@ function buildPlayerCards() {
         const ch = getCharacter(p.character);
         const tag = playerTag(p, i);
         const card = document.createElement("div");
-        card.className = "player-card" + (p.left ? " left" : "");
+        card.className = "player-card" + (p.left ? " left" : "") + (p.auto ? " auto" : "");
         card.id = "card-" + i;
         card.style.setProperty("--c", ch.color);
         card.innerHTML = `
@@ -451,7 +452,7 @@ function setMessage(text) {
 function isMyTurn() {
     const p = game.players[game.current];
     if (!p || game.over || p.left) return false;
-    if (game.mode === "online") return game.current === net?.mySlot;
+    if (game.mode === "online") return game.current === net?.mySlot && !p.auto;
     return p.type === "human";
 }
 
@@ -469,7 +470,7 @@ function updateBanner(winnerIndex) {
         small = "🏆 Winner!";
         big = p.name === "You" ? "You win!" : `${esc(p.name)} wins!`;
     } else if (game.mode === "online") {
-        small = isMyTurn() ? "It's YOUR turn!" : "Waiting for";
+        small = isMyTurn() ? "It's YOUR turn!" : p.auto ? "🤖 Bot is playing for" : "Waiting for";
         big = esc(p.name);
     } else if (p.type === "bot") {
         small = "Bot's turn";
@@ -478,6 +479,7 @@ function updateBanner(winnerIndex) {
         small = p.name === "You" ? "It's" : "Your turn!";
         big = p.name === "You" ? "Your turn!" : esc(p.name);
     }
+    if (!won && isMyTurn() && game.mode !== "local") sound.play("turn");
     // the winner stays up until the next game; turn pop-ups fade by themselves
     showPop({
         face: ch.emoji, color: ch.color, small, big,
@@ -513,7 +515,9 @@ const POP_READ_MS = 1100;      // long enough to read a consequence pop-up
 
 function popConsequence(type, player, detail) {
     const c = CONSEQUENCES[type];
+    if (type !== "swap" || detail) funFx(type, game.players.indexOf(player));
     showPop({ face: c.face, color: c.color, kind: c.kind, small: esc(player.name), big: c.big(detail), ms: 1700 });
+    if (type !== "swap" || detail) sound.play(type);
 }
 function hideBanner() {
     if (!$("chooser").hidden) $("chooser").hidden = true;
@@ -523,7 +527,19 @@ function hideBanner() {
 
 function updateControls() {
     const canRoll = isMyTurn() && !game.busy && !game.waitingForHost;
-    $("roll-button").disabled = !canRoll;
+    const btn = $("roll-button");
+    // Online: a player who was away has a bot rolling for them until they say they're back
+    const away = game.mode === "online" && !game.over && !!game.players[net?.mySlot]?.auto;
+    let label = "🎲 Roll Dice";
+    if (away) {
+        label = "🙋 I'm back!";
+    } else if (canRoll && game.mode === "online") {
+        const left = Math.ceil((AFK_MS - (Date.now() - turnStart)) / 1000);
+        if (left <= AFK_WARN_S) label = `🎲 Roll Dice (${Math.max(left, 0)})`;
+    }
+    btn.disabled = !canRoll && !away;
+    btn.classList.toggle("back", away);
+    if (btn.textContent !== label) btn.textContent = label;
     // Only the host can restart an online game
     $("restart-button").hidden = game.mode === "online" && net?.role !== "host";
 }
@@ -613,6 +629,7 @@ async function animateDice(value) {
     diceEl.classList.remove("rolling");
     void diceEl.offsetWidth;
     diceEl.classList.add("rolling");
+    sound.play("dice");
     for (let k = 0; k < 6; k++) {
         diceEl.dataset.value = Math.floor(Math.random() * 6) + 1;
         await sleep(70);
@@ -630,6 +647,7 @@ async function walk(index, target) {
         token.classList.remove("hop");
         void token.offsetWidth;
         token.classList.add("hop");
+        sound.play("step");
         updateBoard();
         await sleep(240);
     }
@@ -695,6 +713,7 @@ async function playMove(move) {
         updateBanner(move.i);
         updateControls();
         celebrate(getCharacter(player.character).color);
+        sound.play("win");
         return;
     }
 
@@ -775,7 +794,7 @@ async function resolveSwap(move, player, stale) {
     if (online && net.role === "guest") {
         const n = move.n, session0 = net;
         const settled = () => stale() || net !== session0 || net.picks[n] !== undefined;
-        if (mine && cands.length) {
+        if (mine && cands.length && !player.auto) {
             choosePlayer(cands, title, settled).then(async k => {
                 // keep telling the host until it confirms
                 while (k != null && !settled()) { guestSend({ t: "pick", n, other: k }); await sleep(2000); }
@@ -798,7 +817,7 @@ async function resolveSwap(move, player, stale) {
     let pick = null;
     if (!cands.length) {
         pick = null;
-    } else if (player.type === "bot") {
+    } else if (player.type === "bot" || player.auto) {
         await sleep(500);
         pick = best();
     } else if (mine) {
@@ -854,6 +873,7 @@ async function playEvent(move, player) {
             }
             const other = game.players[ev.other];
             popConsequence("swap", player, other?.name);
+            if (other) funFx("swap", ev.other);
             if (!other) { await sleep(POP_READ_MS); return `🔄 ${name} found a swap square, but there was nobody to swap with.`; }
             setMessage(`🔄 ${name} swaps places with ${other.name}!`);
             await sleep(450);
@@ -879,6 +899,7 @@ function doRoll() {
 }
 
 function onRollClick() {
+    if (game.mode === "online" && game.players[net?.mySlot]?.auto) return takeBack();
     if (!isMyTurn() || game.busy || game.waitingForHost) return;
     if (game.mode === "online" && net.role === "guest") {
         game.waitingForHost = true;
@@ -900,6 +921,8 @@ function onRollClick() {
 
 function startTurn() {
     clearTimeout(botTimer);
+    clearTimeout(afkTimer);
+    turnStart = Date.now();
     updateBoard();
     updateBanner();
     updateControls();
@@ -913,6 +936,105 @@ function startTurn() {
     if (game.mode === "solo" && p.type === "bot") {
         const mySession = session;
         botTimer = setTimeout(() => { if (mySession === session) doRoll(); }, 1100);
+    }
+    if (game.mode === "online" && net?.role === "host" && !p.left) {
+        const mySession = session, mine = net, idx = game.current;
+        const ok = () => mySession === session && net === mine && game.current === idx && !game.busy && !game.over;
+        if (p.auto) {
+            // a bot is playing for this player
+            botTimer = setTimeout(() => { if (ok()) doRoll(); }, 1400);
+        } else {
+            // nobody rolled for a whole minute: a bot takes over
+            afkTimer = setTimeout(() => {
+                if (!ok()) return;
+                setAuto(idx, true);
+                doRoll();
+            }, AFK_MS);
+        }
+    }
+}
+
+// ---------- Away players (online) ----------
+// A player who doesn't roll within a minute is played by a bot until they come back.
+const AFK_MS = 60000;
+const AFK_WARN_S = 15;         // show a countdown on the Roll button for the last seconds
+let afkTimer = null;
+let turnStart = Date.now();
+
+// Host: switch the bot on or off for a player and tell everyone
+function setAuto(idx, on) {
+    const p = game.players[idx];
+    if (!p || !!p.auto === on) return;
+    broadcast({ t: "auto", index: idx, on });
+    applyAuto(idx, on);
+}
+// Everyone: show the change
+function applyAuto(idx, on) {
+    const p = game.players[idx];
+    if (!p) return;
+    p.auto = on;
+    buildPlayerCards();
+    updateBoard();
+    const me = idx === net?.mySlot;
+    setMessage(on
+        ? (me ? "🤖 You were away, so a bot is rolling for you. Tap “I'm back!” to play again." : `🤖 ${p.name} is away, so a bot is playing for them.`)
+        : (me ? "Welcome back! You're in control again." : `${p.name} is back!`));
+    if (on) sound.play("skip");
+    if (!on && idx === game.current && !game.busy && !game.over) startTurn();
+    else updateControls();
+}
+// The away player wants to play again
+function takeBack() {
+    if (!net) return;
+    if (net.role === "host") setAuto(net.mySlot, false);
+    else guestSend({ t: "back" });
+}
+
+// ---------- Funny effects on the board ----------
+const FX = {
+    ladder: { bits: ["✨", "⭐", "🌟", "🙌"], shake: false },
+    snake:  { bits: ["😱", "💀", "🐍", "😵"], shake: true },
+    boost:  { bits: ["🔥", "💨", "🚀", "✨"], shake: false },
+    trap:   { bits: ["🍌", "💫", "🤪", "😵‍💫"], shake: true },
+    extra:  { bits: ["🎲", "🍀", "😎", "✨"], shake: false },
+    skip:   { bits: ["💤", "😴", "💤", "🛌"], shake: false },
+    swap:   { bits: ["🌀", "✨", "🔄", "😲"], shake: false }
+};
+function funFx(type, index) {
+    const fx = FX[type], p = game.players[index], token = $("token-" + index);
+    if (!fx || !p || !token) return;
+    // the piece itself does something silly
+    const cls = "fx-" + type;
+    token.classList.remove(...Object.keys(FX).map(k => "fx-" + k));
+    void token.offsetWidth;
+    token.classList.add(cls);
+    setTimeout(() => token.classList.remove(cls), 1500);
+
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    if (fx.shake) {
+        const wrap = document.querySelector(".board-wrap");
+        wrap.classList.remove("quake");
+        void wrap.offsetWidth;
+        wrap.classList.add("quake");
+        setTimeout(() => wrap.classList.remove("quake"), 500);
+    }
+    // emojis burst out of the square
+    const layer = $("fx"), { x, y } = cellCenter(p.position);
+    const count = 9;
+    for (let k = 0; k < count; k++) {
+        const bit = document.createElement("span");
+        bit.className = "fx-bit" + (type === "skip" ? " float" : "");
+        bit.textContent = fx.bits[k % fx.bits.length];
+        const angle = (k / count) * Math.PI * 2 + Math.random() * .6;
+        const far = 60 + Math.random() * 70;
+        bit.style.left = x + "%";
+        bit.style.top = y + "%";
+        bit.style.setProperty("--dx", (Math.cos(angle) * far).toFixed(0) + "%");
+        bit.style.setProperty("--dy", (Math.sin(angle) * far - 40).toFixed(0) + "%");
+        bit.style.setProperty("--r", (Math.random() * 360 - 180).toFixed(0) + "deg");
+        bit.style.animationDelay = (k * 35) + "ms";
+        layer.appendChild(bit);
+        setTimeout(() => bit.remove(), 1500 + k * 35);
     }
 }
 
@@ -939,6 +1061,7 @@ function resetGame(nextBoard) {
     $("dice-result").textContent = "Dice: 0";
     $("confetti").innerHTML = "";
     document.querySelectorAll(".token").forEach(t => t.classList.remove("hop", "slide"));
+    $("fx").innerHTML = "";
     setMessage("New map! Roll the dice to begin.");
     startTurn();
 }
@@ -959,6 +1082,7 @@ function startGame(playerList, mode, firstBoard) {
     $("game").hidden = false;
     createTokens();
     buildPlayerCards();
+    chatReset();
     resetGame(firstBoard);
     window.scrollTo(0, 0);
 }
@@ -1479,8 +1603,8 @@ function stateMessage() {
     return {
         t: "state", n: net.seq, current: game.current, over: game.over,
         board,
-        players: game.players.map(({ id, name, character, piece, position, left, skip }) =>
-            ({ id, name, character, piece, position, left, skip }))
+        players: game.players.map(({ id, name, character, piece, position, left, skip, auto }) =>
+            ({ id, name, character, piece, position, left, skip, auto: !!auto }))
     };
 }
 
@@ -1539,9 +1663,27 @@ function hostHandle(msg) {
             if (idx === game.current && game.busy && net.picks[msg.n] === undefined) net.picks[msg.n] = msg.other;
             break;
         }
+        case "chat": {
+            if (!net.started) break;
+            const idx = game.players.findIndex(p => p.id === id);
+            const text = cleanChat(msg.text);
+            const now = Date.now();
+            net.chatAt = net.chatAt || {};
+            if (idx === -1 || !text || now - (net.chatAt[id] || 0) < CHAT_GAP_MS - 200) break;
+            net.chatAt[id] = now;
+            broadcast({ t: "chat", from: idx, text });
+            chatAdd(idx, text);
+            break;
+        }
+        case "back": {
+            if (!net.started) break;
+            setAuto(game.players.findIndex(p => p.id === id), false);
+            break;
+        }
         case "roll": {
             if (!net.started) break;
             const idx = game.players.findIndex(p => p.id === id);
+            if (game.players[idx]?.auto) break;                    // they have to say they're back first
             if (idx === game.current && !game.busy && !game.over && msg.n === net.seq) doRoll();
             break;
         }
@@ -1678,6 +1820,7 @@ function applyState(msg) {
         game.players[i].position = p.position;
         game.players[i].left = !!p.left;
         game.players[i].skip = !!p.skip;
+        game.players[i].auto = !!p.auto;
     });
     game.current = msg.current;
     game.over = !!msg.over;
@@ -1744,11 +1887,17 @@ function guestHandle(msg) {
             msg.move.n = msg.n;
             queue(() => playMove(msg.move));
             break;
+        case "chat":
+            if (net.started && typeof msg.from === "number" && game.players[msg.from]) chatAdd(msg.from, cleanChat(msg.text));
+            break;
         case "picked":
             if (net.started && typeof msg.n === "number") net.picks[msg.n] = msg.other ?? null;
             break;
         case "turn":
             if (net.started) queue(() => { game.current = msg.current; startTurn(); });
+            break;
+        case "auto":
+            if (net.started) queue(() => applyAuto(msg.index, !!msg.on));
             break;
         case "left":
             if (net.started) queue(() => markLeft(msg.index));
@@ -1854,6 +2003,165 @@ async function copyInvite() {
 // =====================================================================
 //  Wiring and startup
 // =====================================================================
+
+// ---------- Sound effects ----------
+// Everything is made with the Web Audio API, so there are no sound files to download.
+const sound = (() => {
+    let ctx = null;
+    let on = store.get("sound", true);
+    const AC = window.AudioContext || window.webkitAudioContext;
+
+    // Browsers only allow sound after the player has touched the page
+    function wake() {
+        if (!AC || !on) return null;
+        if (!ctx) { try { ctx = new AC(); } catch { return null; } }
+        if (ctx.state === "suspended") ctx.resume().catch(() => {});
+        return ctx;
+    }
+    function tone(freq, start, dur, { type = "sine", vol = .16, to } = {}) {
+        const t = ctx.currentTime + start;
+        const osc = ctx.createOscillator(), gain = ctx.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, t);
+        if (to) osc.frequency.exponentialRampToValueAtTime(to, t + dur);
+        gain.gain.setValueAtTime(0.0001, t);
+        gain.gain.exponentialRampToValueAtTime(vol, t + .012);
+        gain.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+        osc.connect(gain).connect(ctx.destination);
+        osc.start(t);
+        osc.stop(t + dur + .03);
+    }
+    function noise(start, dur, vol = .12) {
+        const t = ctx.currentTime + start;
+        const buf = ctx.createBuffer(1, Math.ceil(ctx.sampleRate * dur), ctx.sampleRate);
+        const data = buf.getChannelData(0);
+        for (let i = 0; i < data.length; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / data.length);
+        const src = ctx.createBufferSource(), gain = ctx.createGain(), filter = ctx.createBiquadFilter();
+        filter.type = "bandpass"; filter.frequency.value = 2400;
+        gain.gain.value = vol;
+        src.buffer = buf;
+        src.connect(filter).connect(gain).connect(ctx.destination);
+        src.start(t);
+    }
+    const notes = (list, step, opts) => list.forEach((f, i) => tone(f, i * step, step * 1.6, opts));
+
+    const effects = {
+        click:  () => tone(620, 0, .06, { type: "triangle", vol: .08 }),
+        dice:   () => { for (let i = 0; i < 6; i++) noise(i * .07, .05, .14); },
+        step:   () => tone(520, 0, .08, { type: "triangle", vol: .1, to: 760 }),
+        ladder: () => notes([392, 494, 587, 698, 784], .09, { type: "triangle" }),
+        snake:  () => { tone(700, 0, .7, { type: "sawtooth", vol: .09, to: 110 }); noise(0, .5, .04); },
+        boost:  () => tone(300, 0, .45, { type: "square", vol: .07, to: 1500 }),
+        trap:   () => { tone(520, 0, .3, { type: "sine", to: 150 }); tone(120, .3, .15, { type: "square", vol: .08 }); },
+        extra:  () => notes([660, 880, 1320], .08, { type: "triangle" }),
+        skip:   () => notes([440, 370, 294], .2, { type: "sine", vol: .12 }),
+        swap:   () => { tone(400, 0, .25, { to: 900 }); tone(900, .12, .25, { to: 400 }); },
+        turn:   () => notes([784, 1047], .11, { type: "sine", vol: .13 }),
+        chat:   () => notes([988, 1319], .07, { type: "sine", vol: .1 }),
+        win:    () => notes([523, 659, 784, 1047, 784, 1047, 1319], .13, { type: "triangle", vol: .18 })
+    };
+
+    function play(name) {
+        if (!wake() || !effects[name]) return;
+        try { effects[name](); } catch { /* sound is never worth breaking the game for */ }
+    }
+    function paint() {
+        const btn = $("sound-toggle");
+        btn.textContent = on ? "🔊" : "🔇";
+        btn.setAttribute("aria-pressed", String(on));
+        btn.title = on ? "Sound is on" : "Sound is off";
+    }
+    function toggle() {
+        on = !on;
+        store.set("sound", on);
+        paint();
+        if (on) play("click"); else ctx?.suspend?.();
+    }
+    document.addEventListener("pointerdown", wake, { passive: true });
+    return { play, toggle, paint };
+})();
+
+// ---------- Chat (online games) ----------
+const CHAT_MAX = 120;          // characters per message
+const CHAT_KEEP = 60;          // messages kept on screen
+const CHAT_GAP_MS = 700;       // a player can't send faster than this
+const cleanChat = s => String(s ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, CHAT_MAX);
+let chatToastTimer = null;
+let chatLastSent = 0;
+
+function chatReset() {
+    $("chat-log").innerHTML = '<p class="chat-empty">Say hi to the other players 👋</p>';
+    $("chat-input").value = "";
+    $("chat-toast").classList.remove("show");
+    $("chat").hidden = game.mode !== "online";
+}
+
+// Put a message on screen. from = player number, or -1 for a note from the game.
+function chatAdd(from, text) {
+    const log = $("chat-log");
+    log.querySelector(".chat-empty")?.remove();
+    const line = document.createElement("p");
+    const p = game.players[from];
+    const mine = net && from === net.mySlot;
+    if (p) {
+        const ch = getCharacter(p.character);
+        line.className = "chat-line" + (mine ? " mine" : "");
+        line.innerHTML = `<span class="chat-who" style="--c:${ch.color}">${ch.emoji} ${esc(mine ? "You" : p.name)}</span> ${esc(text)}`;
+    } else {
+        line.className = "chat-line note";
+        line.textContent = text;
+    }
+    log.appendChild(line);
+    while (log.children.length > CHAT_KEEP) log.firstChild.remove();
+    log.scrollTop = log.scrollHeight;
+
+    if (!p || mine) return;
+    sound.play("chat");
+    // On a phone the chat is below the board, so also show the message on the board for a moment
+    const box = log.getBoundingClientRect();
+    if (box.top < window.innerHeight && box.bottom > 0) return;
+    const toast = $("chat-toast");
+    toast.innerHTML = `<b>${getCharacter(p.character).emoji} ${esc(p.name)}:</b> ${esc(text)}`;
+    toast.classList.add("show");
+    clearTimeout(chatToastTimer);
+    chatToastTimer = setTimeout(() => toast.classList.remove("show"), 3500);
+}
+
+function chatSend(raw) {
+    const text = cleanChat(raw);
+    if (!text || !net || !net.started) return false;
+    if (Date.now() - chatLastSent < CHAT_GAP_MS) return false;
+    chatLastSent = Date.now();
+    if (net.role === "host") {
+        broadcast({ t: "chat", from: net.mySlot, text });
+        chatAdd(net.mySlot, text);
+    } else {
+        if (!guestSend({ t: "chat", text })) { chatAdd(-1, "Not connected. Message not sent."); return false; }
+    }
+    return true;
+}
+
+$("chat-form").addEventListener("submit", e => {
+    e.preventDefault();
+    const input = $("chat-input");
+    if (chatSend(input.value)) input.value = "";
+});
+$("chat-quick").addEventListener("click", e => {
+    const btn = e.target.closest("button");
+    if (btn) chatSend(btn.textContent);
+});
+$("chat-toast").addEventListener("click", () => {
+    $("chat-toast").classList.remove("show");
+    $("chat").scrollIntoView({ behavior: "smooth", block: "center" });
+});
+$("sound-toggle").addEventListener("click", sound.toggle);
+// keeps the "roll soon" countdown on the Roll button ticking
+setInterval(() => { if (game.mode === "online" && net?.started && !$("game").hidden) updateControls(); }, 1000);
+sound.paint();
+// A soft click for every button
+document.addEventListener("click", e => {
+    if (e.target.closest("button") && !e.target.closest("#roll-button, #sound-toggle")) sound.play("click");
+});
 
 $("roll-button").addEventListener("click", onRollClick);
 $("restart-button").addEventListener("click", onRestartClick);
